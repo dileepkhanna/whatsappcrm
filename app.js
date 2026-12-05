@@ -1,4 +1,8 @@
 require("dotenv").config({ silent: true });
+// Must run before any module requires node-fetch/axios: adds the WABA ID as
+// messaging_account_id to WhatsApp sends (fixes 132001 when a number is
+// attached to more than one WhatsApp Business Account).
+require("./helper/metaMessagingAccount").install();
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");

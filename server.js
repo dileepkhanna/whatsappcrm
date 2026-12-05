@@ -1,4 +1,8 @@
 require("dotenv").config({ silent: true });
+// Must run before any module requires node-fetch/axios: adds the WABA ID as
+// messaging_account_id to WhatsApp sends (fixes 132001 when a number is
+// attached to more than one WhatsApp Business Account).
+require("./helper/metaMessagingAccount").install();
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
@@ -172,6 +176,7 @@ const server = app.listen(process.env.PORT || 3010, () => {
         "allow_webhook",
         "allow_chat_widget",
         "allow_agents",
+        "allow_ai_voice",
       ];
       for (const col of planPermCols) {
         const exists = await dbQuery(`SHOW COLUMNS FROM plan LIKE '${col}'`, []);
@@ -182,6 +187,13 @@ const server = app.listen(process.env.PORT || 3010, () => {
           );
           console.log(`✅ Migration: added ${col} column to plan`);
         }
+      }
+
+      // AI Phone Calling: monthly minutes cap per plan
+      const aiMinCol = await dbQuery(`SHOW COLUMNS FROM plan LIKE 'ai_voice_minutes'`, []);
+      if (aiMinCol.length === 0) {
+        await dbQuery(`ALTER TABLE plan ADD COLUMN ai_voice_minutes int(11) DEFAULT 0`, []);
+        console.log("✅ Migration: added ai_voice_minutes column to plan");
       }
     } catch (e) {
       console.error("Migration error (non-fatal):", e.message);

@@ -16,7 +16,7 @@ async function transcribe(pcm16, lang, settings) {
   if (!settings.eleven_api_key) throw new Error("ElevenLabs API key is not set");
 
   const form = new FormData();
-  form.append("model_id", settings.eleven_stt_model || "scribe_v1");
+  form.append("model_id", settings.eleven_stt_model || "scribe_v3");
   // lang "auto" lets the model detect the language (used for the language menu).
   if (lang !== "auto") form.append("language_code", LANG_CODES[lang] || LANG_CODES.en);
   form.append("tag_audio_events", "false");

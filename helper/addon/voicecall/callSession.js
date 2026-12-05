@@ -218,6 +218,7 @@ class CallSession {
     this.userSpoke = true;
     this.silenceCount = 0;
     this.transcript.push({ role: "user", text: userText, lang: this.lang, t: Date.now() });
+    this._saveTranscript();
     this._emit("in-progress");
 
     let reply;
@@ -288,6 +289,7 @@ class CallSession {
   /** Speak and record in the transcript. */
   async _say(text) {
     this.transcript.push({ role: "assistant", text, lang: this.lang, t: Date.now() });
+    this._saveTranscript();
     this._emit("in-progress");
     await this._playText(text, this.lang, { log: true });
   }
@@ -435,6 +437,10 @@ class CallSession {
       ],
     );
 
+    if (reason === "provider_error") {
+      await query(`UPDATE vc_calls SET status = 'failed' WHERE call_id = ?`, [this.call.call_id]);
+    }
+
     if (this.lead?.id && !this.call.is_test) {
       const status = outcome === "do_not_call" ? "dnc" : "done";
       await query(
@@ -449,6 +455,15 @@ class CallSession {
       }
     }
     this._emit("analysed", { outcome });
+  }
+
+  /** Best-effort save so the UI can show the transcript while the call is live. */
+  _saveTranscript() {
+    if (this.finalized) return;
+    query(`UPDATE vc_calls SET transcript = ? WHERE call_id = ? AND billed_minutes IS NULL`, [
+      JSON.stringify(this.transcript),
+      this.call.call_id,
+    ]).catch(() => {});
   }
 
   _emit(status, extra = {}) {

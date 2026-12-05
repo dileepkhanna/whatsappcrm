@@ -20,8 +20,9 @@ const DDL = [
     eleven_api_key varchar(255) DEFAULT NULL,
     eleven_voice_te varchar(255) DEFAULT NULL,
     eleven_voice_en varchar(255) DEFAULT NULL,
-    eleven_tts_model varchar(100) DEFAULT 'eleven_multilingual_v2',
-    eleven_stt_model varchar(100) DEFAULT 'scribe_v1',
+    eleven_tts_model_te varchar(100) DEFAULT 'eleven_v3',
+    eleven_tts_model_en varchar(100) DEFAULT 'eleven_flash_v2_5',
+    eleven_stt_model varchar(100) DEFAULT 'scribe_v3',
     global_max_concurrent int(11) DEFAULT 5,
     updatedAt datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
@@ -165,6 +166,19 @@ function ensureTables() {
     ensurePromise = (async () => {
       for (const sql of DDL) await query(sql, []);
       await query(`INSERT IGNORE INTO vc_admin_settings (id) VALUES (1)`, []);
+      // upgrade path for tables created before the TTS model split
+      for (const [col, def] of [
+        ["eleven_tts_model_te", "varchar(100) DEFAULT 'eleven_v3'"],
+        ["eleven_tts_model_en", "varchar(100) DEFAULT 'eleven_flash_v2_5'"],
+      ]) {
+        const exists = await query(
+          `SHOW COLUMNS FROM vc_admin_settings LIKE '${col}'`,
+          [],
+        );
+        if (exists.length === 0) {
+          await query(`ALTER TABLE vc_admin_settings ADD COLUMN ${col} ${def}`, []);
+        }
+      }
       // plan columns (additive only)
       for (const [col, def] of [
         ["allow_ai_voice", "tinyint(1) DEFAULT 0"],
@@ -198,7 +212,8 @@ const SETTING_FIELDS = [
   "eleven_api_key",
   "eleven_voice_te",
   "eleven_voice_en",
-  "eleven_tts_model",
+  "eleven_tts_model_te",
+  "eleven_tts_model_en",
   "eleven_stt_model",
   "global_max_concurrent",
 ];
@@ -268,7 +283,7 @@ function newId(prefix) {
 }
 
 function newToken() {
-  return crypto.randomBytes(24).toString("hex");
+  return crypto.randomBytes(32).toString("hex"); // 64 hex chars
 }
 
 function monthKey(d = new Date()) {

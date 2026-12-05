@@ -89,6 +89,20 @@ function verifyStreamToken(callId, token) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// Tokens already used. Entries are dropped once the token would have expired anyway.
+const usedTokens = new Map(); // token -> exp (seconds)
+
+/** Verify a stream token and mark it used. A second call with the same token fails. */
+function consumeStreamToken(callId, token) {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [t, exp] of usedTokens) if (exp < now) usedTokens.delete(t);
+  if (!verifyStreamToken(callId, token)) return false;
+  const key = `${callId}.${token}`;
+  if (usedTokens.has(key)) return false;
+  usedTokens.set(key, Number(String(token).split(".")[0]));
+  return true;
+}
+
 /** Constant-time string compare for webhook tokens. */
 function safeEqual(a, b) {
   const x = Buffer.from(String(a || ""));
@@ -108,5 +122,6 @@ module.exports = {
   validateRequest,
   signStreamToken,
   verifyStreamToken,
+  consumeStreamToken,
   safeEqual,
 };

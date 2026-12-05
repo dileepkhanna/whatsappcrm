@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS `plan` (
   `allow_webhook` tinyint(1) DEFAULT 0,
   `allow_chat_widget` tinyint(1) DEFAULT 0,
   `allow_agents` tinyint(1) DEFAULT 0,
+  `allow_ai_voice` tinyint(1) DEFAULT 0,
+  `ai_voice_minutes` int(11) DEFAULT 0,
   `createdAt` datetime DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -973,6 +975,158 @@ CREATE TABLE IF NOT EXISTS `wa_call_lead_settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 1;
+
+-- ============================================================
+-- AI Phone Calling (vc_*) - also created at boot by helper/addon/voicecall/store.js
+-- ============================================================
+CREATE TABLE IF NOT EXISTS vc_admin_settings (
+    id int(11) NOT NULL,
+    twilio_account_sid varchar(255) DEFAULT NULL,
+    twilio_auth_token varchar(255) DEFAULT NULL,
+    twilio_numbers text DEFAULT NULL,
+    openrouter_api_key varchar(255) DEFAULT NULL,
+    openrouter_model varchar(255) DEFAULT 'openai/gpt-4o-mini',
+    eleven_api_key varchar(255) DEFAULT NULL,
+    eleven_voice_te varchar(255) DEFAULT NULL,
+    eleven_voice_en varchar(255) DEFAULT NULL,
+    eleven_tts_model_te varchar(100) DEFAULT 'eleven_v3',
+    eleven_tts_model_en varchar(100) DEFAULT 'eleven_flash_v2_5',
+    eleven_stt_model varchar(100) DEFAULT 'scribe_v3',
+    global_max_concurrent int(11) DEFAULT 5,
+    updatedAt datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_agents (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    agent_id varchar(100) NOT NULL,
+    name varchar(255) NOT NULL,
+    business_context text DEFAULT NULL,
+    goal text DEFAULT NULL,
+    questions text DEFAULT NULL,
+    greeting_en text DEFAULT NULL,
+    greeting_te text DEFAULT NULL,
+    default_language varchar(10) DEFAULT 'en',
+    tone varchar(100) DEFAULT 'friendly and professional',
+    max_duration_sec int(11) DEFAULT 300,
+    createdAt datetime DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_agent (agent_id),
+    KEY idx_uid (uid)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_campaigns (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    campaign_id varchar(100) NOT NULL,
+    title varchar(255) NOT NULL,
+    agent_id varchar(100) NOT NULL,
+    status varchar(30) DEFAULT 'draft',
+    auto_mode tinyint(1) DEFAULT 0,
+    auto_delay_sec int(11) DEFAULT 60,
+    window_days varchar(30) DEFAULT '1,2,3,4,5,6,7',
+    window_start varchar(5) DEFAULT '09:00',
+    window_end varchar(5) DEFAULT '20:00',
+    timezone varchar(100) DEFAULT 'Asia/Kolkata',
+    country_code varchar(5) DEFAULT '91',
+    max_concurrent int(11) DEFAULT 1,
+    max_attempts int(11) DEFAULT 2,
+    retry_gap_min int(11) DEFAULT 60,
+    call_gap_sec int(11) DEFAULT 5,
+    pause_reason varchar(255) DEFAULT NULL,
+    createdAt datetime DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_campaign (campaign_id),
+    KEY idx_uid (uid),
+    KEY idx_status (status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_leads (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    campaign_id varchar(100) NOT NULL DEFAULT '',
+    name varchar(255) DEFAULT NULL,
+    phone_e164 varchar(32) NOT NULL,
+    email varchar(255) DEFAULT NULL,
+    source varchar(30) DEFAULT 'manual',
+    language varchar(10) DEFAULT NULL,
+    consent tinyint(1) DEFAULT 0,
+    timezone varchar(100) DEFAULT NULL,
+    status varchar(30) DEFAULT 'queued',
+    outcome varchar(50) DEFAULT NULL,
+    attempts int(11) DEFAULT 0,
+    next_attempt_at datetime DEFAULT NULL,
+    locked_until datetime DEFAULT NULL,
+    extra longtext DEFAULT NULL,
+    createdAt datetime DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_lead (uid, campaign_id, phone_e164),
+    KEY idx_dial (campaign_id, status, next_attempt_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_calls (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    call_id varchar(100) NOT NULL,
+    twilio_sid varchar(64) DEFAULT NULL,
+    lead_id int(11) DEFAULT NULL,
+    campaign_id varchar(100) DEFAULT NULL,
+    agent_id varchar(100) DEFAULT NULL,
+    is_test tinyint(1) DEFAULT 0,
+    from_number varchar(32) DEFAULT NULL,
+    to_number varchar(32) DEFAULT NULL,
+    status varchar(30) DEFAULT 'queued',
+    language varchar(10) DEFAULT NULL,
+    duration_sec int(11) DEFAULT NULL,
+    billed_minutes int(11) DEFAULT NULL,
+    transcript longtext DEFAULT NULL,
+    summary text DEFAULT NULL,
+    outcome varchar(50) DEFAULT NULL,
+    answers longtext DEFAULT NULL,
+    error text DEFAULT NULL,
+    startedAt datetime DEFAULT CURRENT_TIMESTAMP,
+    endedAt datetime DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_call (call_id),
+    KEY idx_uid (uid, startedAt),
+    KEY idx_campaign (campaign_id),
+    KEY idx_sid (twilio_sid)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_dnc (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    phone_e164 varchar(32) NOT NULL,
+    reason varchar(255) DEFAULT NULL,
+    createdAt datetime DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_dnc (uid, phone_e164)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_source_tokens (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    source varchar(30) NOT NULL,
+    token varchar(128) NOT NULL,
+    campaign_id varchar(100) DEFAULT NULL,
+    google_key varchar(255) DEFAULT NULL,
+    meta_page_token text DEFAULT NULL,
+    default_language varchar(10) DEFAULT NULL,
+    createdAt datetime DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_src (uid, source),
+    KEY idx_token (token)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS vc_usage (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    month char(7) NOT NULL,
+    minutes int(11) DEFAULT 0,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_usage (uid, month)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ============================================================
 -- Seed required single-row config tables

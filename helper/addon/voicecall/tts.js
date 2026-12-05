@@ -21,7 +21,9 @@ async function synthesize(text, lang, settings) {
   const voiceId = voiceFor(lang, settings);
   if (!voiceId) throw new Error(`No ElevenLabs voice configured for "${lang}"`);
 
-  const model = settings.eleven_tts_model || "eleven_multilingual_v2";
+  const model =
+    (lang === "te" ? settings.eleven_tts_model_te : settings.eleven_tts_model_en) ||
+    (lang === "te" ? "eleven_v3" : "eleven_flash_v2_5");
   const body = { text, model_id: model };
   // language_code is only accepted by the v2.5 (turbo/flash) family.
   if (/v2_5/.test(model)) body.language_code = lang;

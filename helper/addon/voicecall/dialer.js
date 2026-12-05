@@ -34,6 +34,36 @@ function inWindow(campaign, tz, now = moment()) {
   return mins >= sh * 60 + sm && mins < eh * 60 + em;
 }
 
+/**
+ * Pure eligibility check mirroring the SQL candidate filter (Req 7, 8.2, 8.3).
+ * `dnc` is the result of the DNC lookup for this lead.
+ */
+function isLeadEligible(lead, campaign, { now = moment(), dnc = false } = {}) {
+  if (!lead || !campaign) return false;
+  if (!Number(lead.consent)) return false;
+  if (dnc) return false;
+  if (!["queued", "retry"].includes(lead.status)) return false;
+  if (Number(lead.attempts) >= Number(campaign.max_attempts)) return false;
+  const nowMs = now.valueOf();
+  if (lead.next_attempt_at && new Date(lead.next_attempt_at).getTime() > nowMs) return false;
+  if (lead.locked_until && new Date(lead.locked_until).getTime() >= nowMs) return false;
+  return inWindow(campaign, lead.timezone || campaign.timezone, now);
+}
+
+/**
+ * Retry selection after a failed attempt. `attempts` already includes the
+ * attempt that just failed (the claim increments it).
+ */
+function retryDecision(attempts, campaign, now = moment()) {
+  if (Number(attempts) < Number(campaign.max_attempts)) {
+    return {
+      status: "retry",
+      next_attempt_at: now.clone().add(Number(campaign.retry_gap_min) || 0, "minutes").toDate(),
+    };
+  }
+  return { status: "failed", next_attempt_at: null };
+}
+
 function isConfigured(s) {
   return !!(
     s.twilio_account_sid &&
@@ -240,4 +270,13 @@ function stop() {
   timer = null;
 }
 
-module.exports = { start, stop, tick, inWindow, isConfigured, markAttemptFailed };
+module.exports = {
+  start,
+  stop,
+  tick,
+  inWindow,
+  isConfigured,
+  isLeadEligible,
+  retryDecision,
+  markAttemptFailed,
+};

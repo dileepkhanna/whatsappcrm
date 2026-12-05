@@ -21,6 +21,7 @@ const ingest = require("../helper/addon/voicecall/leadIngest.js");
 const prompts = require("../helper/addon/voicecall/prompts.js");
 const dialer = require("../helper/addon/voicecall/dialer.js");
 const mediaServer = require("../helper/addon/voicecall/mediaServer.js");
+const stats = require("../helper/addon/voicecall/stats.js");
 const { emitCall } = require("../helper/addon/voicecall/notify.js");
 
 const U = [validateUser, checkPlan, checkAiVoice];
@@ -111,9 +112,11 @@ router.post("/admin/settings", adminValidator, async (req, res) => {
 router.post("/admin/settings/test", adminValidator, async (req, res) => {
   const s = await store.getAdminSettingsRaw();
   const results = {};
+  const only = ["twilio", "openrouter", "elevenlabs"].includes(req.body?.provider) ? req.body.provider : null;
+  const want = (k) => !only || only === k;
 
   // Twilio
-  try {
+  if (want("twilio")) try {
     if (!s.twilio_account_sid || !s.twilio_auth_token) throw new Error("Not set");
     const acc = await twilio(s.twilio_account_sid, s.twilio_auth_token)
       .api.accounts(s.twilio_account_sid)
@@ -124,7 +127,7 @@ router.post("/admin/settings/test", adminValidator, async (req, res) => {
   }
 
   // OpenRouter
-  try {
+  if (want("openrouter")) try {
     if (!s.openrouter_api_key) throw new Error("Not set");
     const r = await axios.get("https://openrouter.ai/api/v1/auth/key", {
       headers: { Authorization: `Bearer ${s.openrouter_api_key}` },
@@ -136,7 +139,7 @@ router.post("/admin/settings/test", adminValidator, async (req, res) => {
   }
 
   // ElevenLabs (check each configured voice, falls back to the models list)
-  try {
+  if (want("elevenlabs")) try {
     if (!s.eleven_api_key) throw new Error("Not set");
     const headers = { "xi-api-key": s.eleven_api_key };
     const voices = [
@@ -166,7 +169,7 @@ router.post("/admin/settings/test", adminValidator, async (req, res) => {
   }
 
   // Public URL
-  try {
+  if (!only) try {
     results.public_url = { ok: true, msg: twilioClient.publicBase() };
   } catch (e) {
     results.public_url = { ok: false, msg: e.message };
@@ -271,6 +274,54 @@ router.post("/agents/delete", ...U, async (req, res) => {
     }
     await query(`DELETE FROM vc_agents WHERE agent_id = ? AND uid = ?`, [agent_id, req.decode.uid]);
     res.json({ success: true, msg: "Agent deleted" });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+router.post("/agents/duplicate", ...U, async (req, res) => {
+  try {
+    const uid = req.decode.uid;
+    const [a] = await query(`SELECT * FROM vc_agents WHERE agent_id = ? AND uid = ?`, [req.body?.agent_id, uid]);
+    if (!a) return res.json({ success: false, msg: "Agent not found" });
+    const agent_id = store.newId("agent");
+    await query(`INSERT INTO vc_agents SET ?`, [
+      {
+        uid,
+        agent_id,
+        name: `${a.name} (copy)`.slice(0, 120),
+        business_context: a.business_context,
+        goal: a.goal,
+        questions: a.questions,
+        greeting_en: a.greeting_en,
+        greeting_te: a.greeting_te,
+        default_language: a.default_language,
+        tone: a.tone,
+        max_duration_sec: a.max_duration_sec,
+      },
+    ]);
+    res.json({ success: true, msg: "Agent duplicated", agent_id });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// Live prompt preview for the editor. Built with the same functions the call
+// session uses, so the fixed safety preamble is always shown.
+router.post("/agents/preview", ...U, (req, res) => {
+  try {
+    const { value, error } = readAgentBody({ ...(req.body || {}), name: req.body?.name || "Your business" });
+    if (error) return res.json({ success: false, msg: error });
+    const lang = prompts.normalizeLang(req.body?.language, value.default_language);
+    const lead = { name: "Ravi" };
+    res.json({
+      success: true,
+      data: {
+        language: lang,
+        greeting: prompts.buildGreeting(value, lang, lead),
+        system_prompt: prompts.buildSystemPrompt({ agent: value, lang, lead }),
+      },
+    });
   } catch (e) {
     fail(res, e);
   }
@@ -762,7 +813,59 @@ router.get("/calls", ...U, async (req, res) => {
   }
 });
 
-router.get("/calls_export", ...U, async (req, res) => {
+router.get("/dashboard", ...U, async (req, res) => {
+  try {
+    const data = await stats.getDashboard(req.decode.uid, req.query.campaign_id || null);
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// Charts for the AI Voice dashboard: calls per day (last 14 days), outcome split, today's numbers.
+// Registered before /calls/:callId so "daily" is not treated as a call id.
+router.get("/calls_daily", ...U, async (req, res) => {
+  try {
+    const uid = req.decode.uid;
+    const [perDay, outcomes, [today]] = await Promise.all([
+      query(
+        `SELECT DATE_FORMAT(startedAt, '%Y-%m-%d') AS day, COUNT(*) AS calls,
+                COALESCE(SUM(duration_sec > 0), 0) AS answered
+           FROM vc_calls WHERE uid = ? AND is_test = 0 AND startedAt >= DATE_SUB(CURDATE(), INTERVAL 13 DAY)
+          GROUP BY day ORDER BY day`,
+        [uid],
+      ),
+      query(
+        `SELECT COALESCE(outcome, 'no_outcome') AS outcome, COUNT(*) AS n FROM vc_calls
+          WHERE uid = ? AND is_test = 0 AND startedAt >= DATE_SUB(CURDATE(), INTERVAL 29 DAY) GROUP BY outcome`,
+        [uid],
+      ),
+      query(
+        `SELECT COUNT(*) AS calls, COALESCE(SUM(duration_sec > 0), 0) AS answered,
+                COALESCE(AVG(NULLIF(duration_sec, 0)), 0) AS avg_duration
+           FROM vc_calls WHERE uid = ? AND is_test = 0 AND startedAt >= CURDATE()`,
+        [uid],
+      ),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        per_day: perDay.map((r) => ({ day: r.day, calls: Number(r.calls), answered: Number(r.answered) })),
+        outcomes: outcomes.map((r) => ({ outcome: r.outcome, n: Number(r.n) })),
+        today: {
+          calls: Number(today?.calls) || 0,
+          answered: Number(today?.answered) || 0,
+          avg_duration: Math.round(Number(today?.avg_duration) || 0),
+        },
+      },
+    });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// registered before /calls/:callId; /calls_export kept for the existing frontend
+router.get(["/calls/export", "/calls_export"], ...U, async (req, res) => {
   try {
     const { where, params } = callFilters(req.query, req.decode.uid);
     const rows = await query(
@@ -913,10 +1016,12 @@ router.post("/status/:callId", async (req, res) => {
 
     // Final status. billed_minutes IS NULL makes this idempotent.
     const billed = duration > 0 ? Math.ceil(duration / 60) : 0;
+    // keep 'failed' set by the live session (provider error) instead of Twilio's 'completed'
+    const finalStatus = status === "completed" && call.status === "failed" ? "failed" : status;
     const r = await query(
       `UPDATE vc_calls SET status = ?, duration_sec = ?, billed_minutes = ?, endedAt = NOW()
         WHERE call_id = ? AND billed_minutes IS NULL`,
-      [status, duration, billed, callId],
+      [finalStatus, duration, billed, callId],
     );
     if (r.affectedRows) {
       if (billed > 0) await store.addUsage(call.uid, billed);

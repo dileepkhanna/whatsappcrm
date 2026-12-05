@@ -53,7 +53,7 @@ function attach(httpServer) {
             if (session) return;
             const params = msg.start?.customParameters || {};
             callId = String(params.callId || "");
-            if (!twilioClient.verifyStreamToken(callId, params.token)) {
+            if (!twilioClient.consumeStreamToken(callId, params.token)) {
               console.log("[voicecall] rejected media stream: bad token");
               return ws.close();
             }
@@ -110,7 +110,8 @@ function attach(httpServer) {
 
     ws.on("close", async () => {
       clearTimeout(startTimeout);
-      if (callId) sessions.delete(callId);
+      // only remove our own session: a rejected duplicate stream for the same call must not drop the live one
+      if (callId && session && sessions.get(callId) === session) sessions.delete(callId);
       if (session) {
         try {
           await session.onClose();

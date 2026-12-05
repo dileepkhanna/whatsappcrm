@@ -72,7 +72,9 @@ function buildGreeting(agent, lang, lead) {
   return fillTemplate(tpl, {
     name: lead?.name || "",
     business: agent.name,
-  }).replace(/\s{2,}/g, " ");
+  })
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.!?])/g, "$1"); // no "Hello , ..." when the lead has no name
 }
 
 /**

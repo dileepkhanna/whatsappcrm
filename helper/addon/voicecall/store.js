@@ -15,6 +15,10 @@ const DDL = [
     twilio_account_sid varchar(255) DEFAULT NULL,
     twilio_auth_token varchar(255) DEFAULT NULL,
     twilio_numbers text DEFAULT NULL,
+    call_provider varchar(20) DEFAULT 'twilio',
+    plivo_auth_id varchar(255) DEFAULT NULL,
+    plivo_auth_token varchar(255) DEFAULT NULL,
+    plivo_numbers text DEFAULT NULL,
     openrouter_api_key varchar(255) DEFAULT NULL,
     openrouter_model varchar(255) DEFAULT 'openai/gpt-4o-mini',
     eleven_api_key varchar(255) DEFAULT NULL,
@@ -170,6 +174,10 @@ function ensureTables() {
       for (const [col, def] of [
         ["eleven_tts_model_te", "varchar(100) DEFAULT 'eleven_v3'"],
         ["eleven_tts_model_en", "varchar(100) DEFAULT 'eleven_flash_v2_5'"],
+        ["call_provider", "varchar(20) DEFAULT 'twilio'"],
+        ["plivo_auth_id", "varchar(255) DEFAULT NULL"],
+        ["plivo_auth_token", "varchar(255) DEFAULT NULL"],
+        ["plivo_numbers", "text DEFAULT NULL"],
       ]) {
         const exists = await query(
           `SHOW COLUMNS FROM vc_admin_settings LIKE '${col}'`,
@@ -178,6 +186,11 @@ function ensureTables() {
         if (exists.length === 0) {
           await query(`ALTER TABLE vc_admin_settings ADD COLUMN ${col} ${def}`, []);
         }
+      }
+      // which phone provider placed each call (twilio_sid holds that provider's call id)
+      const prov = await query(`SHOW COLUMNS FROM vc_calls LIKE 'provider'`, []);
+      if (prov.length === 0) {
+        await query(`ALTER TABLE vc_calls ADD COLUMN provider varchar(20) DEFAULT NULL`, []);
       }
       // plan columns (additive only)
       for (const [col, def] of [
@@ -200,10 +213,15 @@ function ensureTables() {
 // ─── admin settings ─────────────────────────────────────────────────────────
 const SECRET_FIELDS = [
   "twilio_auth_token",
+  "plivo_auth_token",
   "openrouter_api_key",
   "eleven_api_key",
 ];
 const SETTING_FIELDS = [
+  "call_provider",
+  "plivo_auth_id",
+  "plivo_auth_token",
+  "plivo_numbers",
   "twilio_account_sid",
   "twilio_auth_token",
   "twilio_numbers",
@@ -228,13 +246,20 @@ async function getAdminSettingsRaw() {
   await ensureTables();
   const [row] = await query(`SELECT * FROM vc_admin_settings WHERE id = 1`, []);
   const s = row || {};
-  let numbers = [];
-  try {
-    numbers = JSON.parse(s.twilio_numbers || "[]");
-  } catch {
-    numbers = [];
-  }
-  return { ...s, twilio_numbers: numbers };
+  const parse = (raw) => {
+    try {
+      const v = JSON.parse(raw || "[]");
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  };
+  return {
+    ...s,
+    call_provider: s.call_provider === "plivo" ? "plivo" : "twilio",
+    twilio_numbers: parse(s.twilio_numbers),
+    plivo_numbers: parse(s.plivo_numbers),
+  };
 }
 
 async function getAdminSettingsMasked() {
@@ -258,7 +283,9 @@ async function saveAdminSettings(body = {}) {
       // blank or masked value => keep existing
       if (!v || String(v).startsWith("••••")) continue;
       v = String(v).trim();
-    } else if (f === "twilio_numbers") {
+    } else if (f === "call_provider") {
+      v = String(v) === "plivo" ? "plivo" : "twilio";
+    } else if (f === "twilio_numbers" || f === "plivo_numbers") {
       const arr = (Array.isArray(v) ? v : String(v).split(/[\n,]/))
         .map((x) => String(x).trim())
         .filter(Boolean);

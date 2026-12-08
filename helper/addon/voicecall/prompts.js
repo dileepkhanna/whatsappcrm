@@ -5,6 +5,17 @@
 const LANGS = ["en", "te"];
 const LANG_NAMES = { en: "English", te: "Telugu (తెలుగు)" };
 
+const LANG_RULES = {
+  en: "LANGUAGE: Reply ONLY in English, even if earlier messages or the business context are in another language. Use plain English letters.",
+  te: "LANGUAGE: Reply ONLY in Telugu (తెలుగు), written in Telugu script (for example: నమస్కారం). Never write Telugu in English letters (no transliteration) and never reply in English, except for brand names and product names. The caller's words may be transcribed imperfectly, so infer the meaning and still answer in Telugu script.",
+};
+
+/** True when the text contains the script expected for the language. */
+function matchesScript(text, lang) {
+  if (lang === "te") return /[\u0C00-\u0C7F]/.test(text);
+  return true;
+}
+
 const OUTCOMES = [
   "interested",
   "not_interested",
@@ -105,7 +116,7 @@ function buildSystemPrompt({ agent, lang, lead }) {
   return [
     SAFETY_PREAMBLE,
     "",
-    `Reply ONLY in ${LANG_NAMES[lang]}. Use the native script for Telugu.`,
+    LANG_RULES[lang] || LANG_RULES.en,
     `Tone: ${sanitizeField(agent.tone, 80) || "friendly and professional"}.`,
     "",
     "BUSINESS CONTEXT (written by the account owner):",
@@ -190,6 +201,7 @@ module.exports = {
   LINES,
   sanitizeField,
   normalizeLang,
+  matchesScript,
   buildGreeting,
   buildSystemPrompt,
   buildExtractionPrompt,

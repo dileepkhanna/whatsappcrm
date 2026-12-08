@@ -8,7 +8,7 @@
 const moment = require("moment-timezone");
 const { query } = require("../../../database/dbpromise.js");
 const store = require("./store.js");
-const twilioClient = require("./twilioClient.js");
+const telephony = require("./telephony.js");
 const { isDnc } = require("./leadIngest.js");
 const { emitCall } = require("./notify.js");
 
@@ -66,9 +66,7 @@ function retryDecision(attempts, campaign, now = moment()) {
 
 function isConfigured(s) {
   return !!(
-    s.twilio_account_sid &&
-    s.twilio_auth_token &&
-    s.twilio_numbers?.length &&
+    telephony.isConfigured(s) &&
     s.openrouter_api_key &&
     s.eleven_api_key &&
     (s.eleven_voice_en || s.eleven_voice_te)
@@ -118,20 +116,19 @@ async function dial({ settings, campaign, lead }) {
     [campaign.uid, callId, lead.id, campaign.campaign_id, campaign.agent_id, lead.phone_e164, lead.language || null],
   );
   try {
-    const { sid, from } = await twilioClient.placeCall({
+    const { sid, from, provider } = await telephony.placeCall({
       settings,
       to: lead.phone_e164,
       callId,
     });
-    await query(`UPDATE vc_calls SET twilio_sid = ?, from_number = ?, status = 'initiated' WHERE call_id = ?`, [
-      sid,
-      from,
-      callId,
-    ]);
+    await query(
+      `UPDATE vc_calls SET twilio_sid = ?, from_number = ?, provider = ?, status = 'initiated' WHERE call_id = ?`,
+      [sid, from, provider, callId],
+    );
     emitCall(campaign.uid, { call_id: callId, campaign_id: campaign.campaign_id, lead_id: lead.id, status: "initiated" });
     return { ok: true };
   } catch (err) {
-    const message = err.message || "Twilio error";
+    const message = err.message || "Phone provider error";
     await query(`UPDATE vc_calls SET status = 'failed', error = ?, endedAt = NOW() WHERE call_id = ?`, [
       message.slice(0, 500),
       callId,
@@ -139,7 +136,7 @@ async function dial({ settings, campaign, lead }) {
     await markAttemptFailed(campaign, lead.id, "failed");
     // 20003 = authentication error: stop the campaign instead of burning attempts
     if (err.code === 20003 || err.status === 401) {
-      await pauseCampaign(campaign.campaign_id, "Twilio authentication failed. Check admin settings.");
+      await pauseCampaign(campaign.campaign_id, `${telephony.providerOf(settings) === "plivo" ? "Plivo" : "Twilio"} authentication failed. Check admin settings.`);
     }
     return { ok: false, error: message };
   }

@@ -11,6 +11,7 @@ const twilioClient = require("./twilioClient.js");
 const { CallSession } = require("./callSession.js");
 
 const PATH = "/twilio-media";
+const PLIVO_PATH = "/plivo-media";
 const sessions = new Map(); // callId -> CallSession
 
 function activeCount(uid) {
@@ -26,11 +27,20 @@ function attach(httpServer) {
 
   httpServer.on("upgrade", (req, socket, head) => {
     const pathname = String(req.url || "").split("?")[0];
-    if (pathname !== PATH) return; // not ours (socket.io etc.)
+    if (pathname !== PATH && pathname !== PLIVO_PATH) return; // not ours (socket.io etc.)
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
+    // Twilio sends custom parameters in the start event. Plivo cannot, so its
+    // call id and token come in the WebSocket URL query string.
+    const provider = String(req.url || "").split("?")[0] === PLIVO_PATH ? "plivo" : "twilio";
+    const urlParams = {};
+    try {
+      for (const [k, v] of new URL(req.url, "http://x").searchParams) urlParams[k] = v;
+    } catch {
+      /* no query */
+    }
     let session = null;
     let callId = null;
 
@@ -51,7 +61,7 @@ function attach(httpServer) {
         switch (msg.event) {
           case "start": {
             if (session) return;
-            const params = msg.start?.customParameters || {};
+            const params = provider === "plivo" ? urlParams : msg.start?.customParameters || {};
             callId = String(params.callId || "");
             if (!twilioClient.consumeStreamToken(callId, params.token)) {
               console.log("[voicecall] rejected media stream: bad token");
@@ -72,10 +82,20 @@ function attach(httpServer) {
               lead = { name: "", language: call.language || null };
             }
             const settings = await store.getAdminSettingsRaw();
+            if (provider === "plivo" && msg.start?.callId) {
+              // hangup needs Plivo's CallUUID, not the request id saved when the call was placed
+              call.twilio_sid = String(msg.start.callId);
+              await query(`UPDATE vc_calls SET twilio_sid = ?, provider = 'plivo' WHERE call_id = ?`, [
+                call.twilio_sid,
+                callId,
+              ]);
+              call.provider = "plivo";
+            }
 
             session = new CallSession({
               ws,
-              streamSid: msg.start.streamSid,
+              provider,
+              streamSid: provider === "plivo" ? msg.start.streamId : msg.start.streamSid,
               call,
               agent,
               lead: lead || null,
@@ -94,8 +114,11 @@ function attach(httpServer) {
           case "dtmf":
             if (session) session.onDtmf(msg.dtmf?.digit);
             break;
-          case "mark":
+          case "mark": // Twilio
             if (session) session.onMark(msg.mark?.name);
+            break;
+          case "playedStream": // Plivo: audio up to a checkpoint has been played
+            if (session) session.onMark(msg.name);
             break;
           case "stop":
             ws.close();
@@ -128,4 +151,4 @@ function attach(httpServer) {
   return wss;
 }
 
-module.exports = { attach, activeCount, PATH };
+module.exports = { attach, activeCount, PATH, PLIVO_PATH };

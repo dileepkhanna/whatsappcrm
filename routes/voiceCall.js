@@ -17,6 +17,8 @@ const { checkPlan, checkAiVoice } = require("../middlewares/plan.js");
 
 const store = require("../helper/addon/voicecall/store.js");
 const twilioClient = require("../helper/addon/voicecall/twilioClient.js");
+const plivoClient = require("../helper/addon/voicecall/plivoClient.js");
+const telephony = require("../helper/addon/voicecall/telephony.js");
 const ingest = require("../helper/addon/voicecall/leadIngest.js");
 const prompts = require("../helper/addon/voicecall/prompts.js");
 const dialer = require("../helper/addon/voicecall/dialer.js");
@@ -112,11 +114,19 @@ router.post("/admin/settings", adminValidator, async (req, res) => {
 router.post("/admin/settings/test", adminValidator, async (req, res) => {
   const s = await store.getAdminSettingsRaw();
   const results = {};
-  const only = ["twilio", "openrouter", "elevenlabs"].includes(req.body?.provider) ? req.body.provider : null;
+  const only = ["twilio", "plivo", "openrouter", "elevenlabs"].includes(req.body?.provider) ? req.body.provider : null;
   const want = (k) => !only || only === k;
 
+  // Plivo
+  if (want("plivo") && (only === "plivo" || telephony.providerOf(s) === "plivo")) try {
+    const acc = await plivoClient.account(s);
+    results.plivo = { ok: true, msg: `Connected (${acc.name || acc.account_type || s.plivo_auth_id})` };
+  } catch (e) {
+    results.plivo = { ok: false, msg: e.message };
+  }
+
   // Twilio
-  if (want("twilio")) try {
+  if (want("twilio") && (only === "twilio" || telephony.providerOf(s) === "twilio")) try {
     if (!s.twilio_account_sid || !s.twilio_auth_token) throw new Error("Not set");
     const acc = await twilio(s.twilio_account_sid, s.twilio_auth_token)
       .api.accounts(s.twilio_account_sid)
@@ -369,12 +379,11 @@ router.post("/agents/test_call", ...U, async (req, res) => {
       [uid, callId, agent.agent_id, to, lang],
     );
     try {
-      const { sid, from } = await twilioClient.placeCall({ settings, to, callId });
-      await query(`UPDATE vc_calls SET twilio_sid = ?, from_number = ?, status = 'initiated' WHERE call_id = ?`, [
-        sid,
-        from,
-        callId,
-      ]);
+      const { sid, from, provider } = await telephony.placeCall({ settings, to, callId });
+      await query(
+        `UPDATE vc_calls SET twilio_sid = ?, from_number = ?, provider = ?, status = 'initiated' WHERE call_id = ?`,
+        [sid, from, provider, callId],
+      );
     } catch (err) {
       await query(`UPDATE vc_calls SET status = 'failed', error = ?, endedAt = NOW() WHERE call_id = ?`, [
         String(err.message).slice(0, 500),
@@ -998,43 +1007,114 @@ router.post("/twiml/:callId", async (req, res) => {
   }
 });
 
+/**
+ * Shared by the Twilio status callback and the Plivo hangup callback:
+ * records the call status and, once it is final, duration, billing and retries.
+ */
+async function applyCallStatus(callId, status, duration, res) {
+  const [call] = await query(`SELECT * FROM vc_calls WHERE call_id = ?`, [callId]);
+  if (!call) return res.sendStatus(204);
+
+  if (!FINAL.includes(status)) {
+    await query(`UPDATE vc_calls SET status = ? WHERE call_id = ? AND status NOT IN (?)`, [status, callId, FINAL]);
+    emitCall(call.uid, { call_id: callId, campaign_id: call.campaign_id, lead_id: call.lead_id, status });
+    return res.sendStatus(204);
+  }
+
+  // Final status. billed_minutes IS NULL makes this idempotent.
+  const billed = duration > 0 ? Math.ceil(duration / 60) : 0;
+  // keep 'failed' set by the live session (provider error) instead of the provider's 'completed'
+  const finalStatus = status === "completed" && call.status === "failed" ? "failed" : status;
+  const r = await query(
+    `UPDATE vc_calls SET status = ?, duration_sec = ?, billed_minutes = ?, endedAt = NOW()
+      WHERE call_id = ? AND billed_minutes IS NULL`,
+    [finalStatus, duration, billed, callId],
+  );
+  if (r.affectedRows) {
+    if (billed > 0) await store.addUsage(call.uid, billed);
+
+    if (call.lead_id && !call.is_test && status !== "completed") {
+      const [campaign] = await query(`SELECT * FROM vc_campaigns WHERE campaign_id = ?`, [call.campaign_id]);
+      if (campaign) {
+        await dialer.markAttemptFailed(campaign, call.lead_id, status === "no-answer" ? "no_answer" : "failed");
+      }
+    }
+    emitCall(call.uid, { call_id: callId, campaign_id: call.campaign_id, lead_id: call.lead_id, status });
+  }
+  res.sendStatus(204);
+}
+
+// ─── Plivo webhooks (X-Plivo-Signature-V3 validated) ────────────────────────
+async function plivoGuard(req, res) {
+  const settings = await store.getAdminSettingsRaw();
+  let valid = false;
+  try {
+    valid = plivoClient.validateRequest(req, settings.plivo_auth_token);
+  } catch (e) {
+    console.log("[voicecall] plivo signature check error:", e.message);
+  }
+  if (!valid) {
+    res.status(403).send("Invalid signature");
+    return null;
+  }
+  return settings;
+}
+
+const xmlEscape = (s) =>
+  String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+router.post("/plivo/answer/:callId", async (req, res) => {
+  const hangup = `<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`;
+  try {
+    if (!(await plivoGuard(req, res))) return;
+    const [call] = await query(`SELECT call_id, status FROM vc_calls WHERE call_id = ?`, [req.params.callId]);
+    if (!call || FINAL.includes(call.status)) return res.type("text/xml").send(hangup);
+    // Plivo has no custom stream parameters, so the call id and token go in the URL
+    const wsUrl =
+      `${twilioClient.publicWsBase()}/plivo-media` +
+      `?callId=${encodeURIComponent(call.call_id)}&token=${encodeURIComponent(twilioClient.signStreamToken(call.call_id))}`;
+    res.type("text/xml").send(
+      `<?xml version="1.0" encoding="UTF-8"?><Response>` +
+        `<Stream bidirectional="true" keepCallAlive="true" streamTimeout="3600" contentType="audio/x-mulaw;rate=8000">` +
+        `${xmlEscape(wsUrl)}</Stream></Response>`,
+    );
+  } catch (e) {
+    console.log("[voicecall] plivo answer error:", e.message);
+    res.type("text/xml").send(hangup);
+  }
+});
+
+router.post("/plivo/hangup/:callId", async (req, res) => {
+  try {
+    if (!(await plivoGuard(req, res))) return;
+    const b = req.body || {};
+    // Plivo reports a hangup with CallStatus (completed, busy, no-answer, failed, ...)
+    let status = String(b.CallStatus || "completed").toLowerCase();
+    if (status === "timeout" || status === "no answer") status = "no-answer";
+    if (status === "cancel" || status === "cancelled") status = "canceled";
+    if (!["completed", "busy", "no-answer", "failed", "canceled"].includes(status)) status = "failed";
+    let duration = parseInt(b.Duration ?? b.BillDuration, 10);
+    if (!(duration >= 0)) {
+      // fall back to answer/end times (UTC-agnostic: only the difference is used)
+      const a = Date.parse(String(b.AnswerTime || "").replace(" ", "T") + "Z");
+      const z = Date.parse(String(b.EndTime || "").replace(" ", "T") + "Z");
+      duration = a && z && z > a ? Math.round((z - a) / 1000) : 0;
+    }
+    if (status !== "completed") duration = 0;
+    await applyCallStatus(req.params.callId, status, duration, res);
+  } catch (e) {
+    console.log("[voicecall] plivo hangup error:", e.message);
+    res.sendStatus(500);
+  }
+});
+
 router.post("/status/:callId", async (req, res) => {
   try {
     if (!(await twilioGuard(req, res))) return;
     const callId = req.params.callId;
     const status = String(req.body.CallStatus || "");
     const duration = parseInt(req.body.CallDuration, 10) || 0;
-
-    const [call] = await query(`SELECT * FROM vc_calls WHERE call_id = ?`, [callId]);
-    if (!call) return res.sendStatus(204);
-
-    if (!FINAL.includes(status)) {
-      await query(`UPDATE vc_calls SET status = ? WHERE call_id = ? AND status NOT IN (?)`, [status, callId, FINAL]);
-      emitCall(call.uid, { call_id: callId, campaign_id: call.campaign_id, lead_id: call.lead_id, status });
-      return res.sendStatus(204);
-    }
-
-    // Final status. billed_minutes IS NULL makes this idempotent.
-    const billed = duration > 0 ? Math.ceil(duration / 60) : 0;
-    // keep 'failed' set by the live session (provider error) instead of Twilio's 'completed'
-    const finalStatus = status === "completed" && call.status === "failed" ? "failed" : status;
-    const r = await query(
-      `UPDATE vc_calls SET status = ?, duration_sec = ?, billed_minutes = ?, endedAt = NOW()
-        WHERE call_id = ? AND billed_minutes IS NULL`,
-      [finalStatus, duration, billed, callId],
-    );
-    if (r.affectedRows) {
-      if (billed > 0) await store.addUsage(call.uid, billed);
-
-      if (call.lead_id && !call.is_test && status !== "completed") {
-        const [campaign] = await query(`SELECT * FROM vc_campaigns WHERE campaign_id = ?`, [call.campaign_id]);
-        if (campaign) {
-          await dialer.markAttemptFailed(campaign, call.lead_id, status === "no-answer" ? "no_answer" : "failed");
-        }
-      }
-      emitCall(call.uid, { call_id: callId, campaign_id: call.campaign_id, lead_id: call.lead_id, status });
-    }
-    res.sendStatus(204);
+    return await applyCallStatus(callId, status, duration, res);
   } catch (e) {
     console.log("[voicecall] status error:", e.message);
     res.sendStatus(500);

@@ -11,7 +11,7 @@ const stt = require("./stt.js");
 const tts = require("./tts.js");
 const llm = require("./llm.js");
 const prompts = require("./prompts.js");
-const twilioClient = require("./twilioClient.js");
+const telephony = require("./telephony.js");
 const { emitCall } = require("./notify.js");
 
 const SILENCE_MS = 8000;
@@ -28,7 +28,8 @@ class CallSession {
    * @param {object|null} p.lead vc_leads row
    * @param {object} p.settings raw admin settings
    */
-  constructor({ ws, streamSid, call, agent, lead, settings }) {
+  constructor({ ws, streamSid, call, agent, lead, settings, provider = "twilio" }) {
+    this.provider = provider; // "twilio" | "plivo": decides the stream message format
     this.ws = ws;
     this.streamSid = streamSid;
     this.call = call;
@@ -207,9 +208,17 @@ class CallSession {
       userText = await stt.transcribe(pcm, this.lang, this.settings);
     } catch (e) {
       console.log("[voicecall] STT error:", e.message);
-      this.error = e.message;
-      return this._apologiseAndEnd();
+      this.sttFailures = (this.sttFailures || 0) + 1;
+      // one bad request should not end the call; give up after two in a row
+      if (this.sttFailures >= 2) {
+        this.error = e.message;
+        return this._apologiseAndEnd();
+      }
+      this._armSilenceTimer();
+      return;
     }
+    this.sttFailures = 0;
+    console.log(`[voicecall] ${this.call.call_id} caller (${this.lang}):`, userText || "(nothing recognised)");
     if (!userText) {
       this._armSilenceTimer();
       return;
@@ -261,12 +270,38 @@ class CallSession {
       content: t.text,
     }));
     const messages = [{ role: "system", content: system }, ...history];
+    let reply;
     try {
-      return await llm.chat({ messages, settings: this.settings, timeoutMs: 8000 });
+      reply = await llm.chat({ messages, settings: this.settings, timeoutMs: 8000 });
     } catch (first) {
       // one retry
-      return await llm.chat({ messages, settings: this.settings, timeoutMs: 8000 });
+      reply = await llm.chat({ messages, settings: this.settings, timeoutMs: 8000 });
     }
+
+    // The model sometimes answers in the wrong language or script (e.g. English
+    // or romanised Telugu). Ask once more with an explicit correction.
+    const plain = prompts.parseReply(reply).text;
+    if (plain && !prompts.matchesScript(plain, this.lang)) {
+      console.log(`[voicecall] reply not in ${this.lang} script, retrying: ${plain.slice(0, 80)}`);
+      try {
+        const fixed = await llm.chat({
+          messages: [
+            ...messages,
+            { role: "assistant", content: reply },
+            {
+              role: "user",
+              content: `Your last reply was not in the required language and script. Say the same thing again, only in ${this.lang === "te" ? "Telugu using Telugu script (తెలుగు లిపి)" : "English"}. Keep any control tags at the end.`,
+            },
+          ],
+          settings: this.settings,
+          timeoutMs: 8000,
+        });
+        if (prompts.matchesScript(prompts.parseReply(fixed).text, this.lang)) return fixed;
+      } catch (e) {
+        console.log("[voicecall] language retry failed:", e.message);
+      }
+    }
+    return reply;
   }
 
   // ── silence handling ──────────────────────────────────────────────────────
@@ -314,15 +349,30 @@ class CallSession {
       this.playing = true;
       this._playResolve = resolve;
       const markName = `play_${Date.now()}`;
-      // 20 ms frames
-      for (let i = 0; i < ulaw.length; i += 160) {
-        this._send({
-          event: "media",
-          streamSid: this.streamSid,
-          media: { payload: ulaw.subarray(i, i + 160).toString("base64") },
-        });
+      if (this.provider === "plivo") {
+        // Plivo queues playAudio messages; a checkpoint reports back (playedStream) once played
+        for (let i = 0; i < ulaw.length; i += 4000) {
+          this._send({
+            event: "playAudio",
+            media: {
+              contentType: "audio/x-mulaw",
+              sampleRate: 8000,
+              payload: ulaw.subarray(i, i + 4000).toString("base64"),
+            },
+          });
+        }
+        this._send({ event: "checkpoint", streamId: this.streamSid, name: markName });
+      } else {
+        // 20 ms frames
+        for (let i = 0; i < ulaw.length; i += 160) {
+          this._send({
+            event: "media",
+            streamSid: this.streamSid,
+            media: { payload: ulaw.subarray(i, i + 160).toString("base64") },
+          });
+        }
+        this._send({ event: "mark", streamSid: this.streamSid, mark: { name: markName } });
       }
-      this._send({ event: "mark", streamSid: this.streamSid, mark: { name: markName } });
       // safety: resolve after the audio should have finished
       const ms = Math.ceil((ulaw.length / 8000) * 1000) + 2500;
       this._playTimer = setTimeout(() => this._resolvePlay(), ms);
@@ -338,7 +388,13 @@ class CallSession {
   }
 
   _stopPlayback() {
-    if (this.playing) this._send({ event: "clear", streamSid: this.streamSid });
+    if (this.playing) {
+      this._send(
+        this.provider === "plivo"
+          ? { event: "clearAudio", streamId: this.streamSid }
+          : { event: "clear", streamSid: this.streamSid },
+      );
+    }
     this._resolvePlay();
   }
 
@@ -370,7 +426,7 @@ class CallSession {
       /* ignore */
     }
     try {
-      await twilioClient.hangup(this.settings, this.call.twilio_sid);
+      await telephony.hangup(this.settings, this.call);
     } catch (e) {
       console.log("[voicecall] hangup error:", e.message);
     }

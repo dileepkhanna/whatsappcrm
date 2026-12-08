@@ -114,8 +114,28 @@ router.post("/admin/settings", adminValidator, async (req, res) => {
 router.post("/admin/settings/test", adminValidator, async (req, res) => {
   const s = await store.getAdminSettingsRaw();
   const results = {};
-  const only = ["twilio", "plivo", "openrouter", "elevenlabs"].includes(req.body?.provider) ? req.body.provider : null;
+  const only = ["twilio", "plivo", "plivo_voice", "openrouter", "elevenlabs"].includes(req.body?.provider)
+    ? req.body.provider
+    : null;
   const want = (k) => !only || only === k;
+
+  // Plivo text-to-speech voices
+  if (want("plivo_voice") && (only === "plivo_voice" || s.voice_provider === "plivo")) try {
+    if (!s.plivo_auth_id || !s.plivo_auth_token) throw new Error("Plivo credentials are not set");
+    const auth = { username: s.plivo_auth_id, password: s.plivo_auth_token };
+    const base = `https://api.plivo.com/v1/Account/${encodeURIComponent(s.plivo_auth_id)}/TTS/Voices`;
+    const names = [];
+    for (const [label, id] of [["English", s.plivo_voice_en], ["Telugu", s.plivo_voice_te]].filter(([, v]) => v)) {
+      const r = await axios.get(`${base}/${encodeURIComponent(id)}/`, { auth, timeout: 10000 });
+      names.push(`${label}: ${r.data?.name || id}`);
+    }
+    results.plivo_voice = {
+      ok: true,
+      msg: names.length ? `Voices found. ${names.join(", ")}` : "Credentials valid. Set voice IDs for English and Telugu.",
+    };
+  } catch (e) {
+    results.plivo_voice = { ok: false, msg: e.response?.data?.message || e.response?.data?.error || e.message };
+  }
 
   // Plivo
   if (want("plivo") && (only === "plivo" || telephony.providerOf(s) === "plivo")) try {
@@ -152,13 +172,18 @@ router.post("/admin/settings/test", adminValidator, async (req, res) => {
   if (want("elevenlabs")) try {
     if (!s.eleven_api_key) throw new Error("Not set");
     const headers = { "xi-api-key": s.eleven_api_key };
-    const voices = [
+    const voices = (s.voice_provider === "plivo" ? [] : [
       ["English", s.eleven_voice_en],
       ["Telugu", s.eleven_voice_te],
-    ].filter(([, v]) => v);
+    ]).filter(([, v]) => v);
     if (!voices.length) {
       await axios.get("https://api.elevenlabs.io/v1/models", { headers, timeout: 10000 });
-      results.elevenlabs = { ok: true, msg: "Key valid. Set voice IDs for English and Telugu." };
+      results.elevenlabs = {
+        ok: true,
+        msg: s.voice_provider === "plivo"
+          ? "Key valid (used for speech-to-text)."
+          : "Key valid. Set voice IDs for English and Telugu.",
+      };
     } else {
       const names = [];
       for (const [label, id] of voices) {

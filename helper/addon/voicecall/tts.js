@@ -1,13 +1,57 @@
 /**
- * ElevenLabs text-to-speech. Requests µ-law 8 kHz directly so the audio can be
- * sent to Twilio without any conversion.
+ * Text-to-speech. Two providers, chosen in the admin settings (voice_provider):
+ *   - elevenlabs (default)
+ *   - plivo (Koyal model, supports Telugu and Indian English)
+ * Both return µ-law 8 kHz directly so the audio goes to the phone provider
+ * without any conversion.
  */
 const axios = require("axios");
 const { describeError } = require("./stt.js");
 
 function voiceFor(lang, settings) {
+  if (settings.voice_provider === "plivo") {
+    const v = lang === "te" ? settings.plivo_voice_te : settings.plivo_voice_en;
+    return v || settings.plivo_voice_en || settings.plivo_voice_te || null;
+  }
   const v = lang === "te" ? settings.eleven_voice_te : settings.eleven_voice_en;
   return v || settings.eleven_voice_en || settings.eleven_voice_te || null;
+}
+
+/** Plivo Koyal text-to-speech (batch). Each Plivo voice speaks one language. */
+async function synthesizePlivo(text, lang, settings) {
+  if (!settings.plivo_auth_id || !settings.plivo_auth_token) {
+    throw new Error("Plivo credentials are not set in admin settings");
+  }
+  const voiceId = voiceFor(lang, settings);
+  if (!voiceId) throw new Error(`No Plivo voice configured for "${lang}"`);
+  try {
+    const res = await axios.post(
+      `https://api.plivo.com/v1/Account/${encodeURIComponent(settings.plivo_auth_id)}/TTS/`,
+      {
+        voice_id: voiceId,
+        text,
+        language: lang === "te" ? "te" : "en-IN",
+        output_format: { container: "raw", encoding: "pcm_mulaw", sample_rate: 8000 },
+      },
+      {
+        auth: { username: settings.plivo_auth_id, password: settings.plivo_auth_token },
+        responseType: "arraybuffer",
+        timeout: 20000,
+      },
+    );
+    return Buffer.from(res.data);
+  } catch (err) {
+    let detail = err.message;
+    if (err.response?.data) {
+      try {
+        const d = JSON.parse(Buffer.from(err.response.data).toString("utf8"));
+        detail = `${err.response.status} ${d.message || d.error || d.code || ""}`.trim();
+      } catch {
+        detail = String(err.response.status);
+      }
+    }
+    throw new Error(`Plivo TTS failed: ${detail}`);
+  }
 }
 
 /**
@@ -17,6 +61,7 @@ function voiceFor(lang, settings) {
  * @returns {Promise<Buffer>} raw µ-law 8 kHz bytes
  */
 async function synthesize(text, lang, settings) {
+  if (settings.voice_provider === "plivo") return synthesizePlivo(text, lang, settings);
   if (!settings.eleven_api_key) throw new Error("ElevenLabs API key is not set");
   const voiceId = voiceFor(lang, settings);
   if (!voiceId) throw new Error(`No ElevenLabs voice configured for "${lang}"`);

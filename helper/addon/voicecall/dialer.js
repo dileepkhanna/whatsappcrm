@@ -68,8 +68,10 @@ function isConfigured(s) {
   return !!(
     telephony.isConfigured(s) &&
     s.openrouter_api_key &&
-    s.eleven_api_key &&
-    (s.eleven_voice_en || s.eleven_voice_te)
+    s.eleven_api_key && // speech-to-text always uses ElevenLabs
+    (s.voice_provider === "plivo"
+      ? s.plivo_auth_id && s.plivo_auth_token && (s.plivo_voice_en || s.plivo_voice_te)
+      : s.eleven_voice_en || s.eleven_voice_te)
   );
 }
 

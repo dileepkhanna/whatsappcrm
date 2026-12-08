@@ -19,6 +19,9 @@ const DDL = [
     plivo_auth_id varchar(255) DEFAULT NULL,
     plivo_auth_token varchar(255) DEFAULT NULL,
     plivo_numbers text DEFAULT NULL,
+    voice_provider varchar(20) DEFAULT 'elevenlabs',
+    plivo_voice_en varchar(100) DEFAULT NULL,
+    plivo_voice_te varchar(100) DEFAULT NULL,
     openrouter_api_key varchar(255) DEFAULT NULL,
     openrouter_model varchar(255) DEFAULT 'openai/gpt-4o-mini',
     eleven_api_key varchar(255) DEFAULT NULL,
@@ -178,6 +181,9 @@ function ensureTables() {
         ["plivo_auth_id", "varchar(255) DEFAULT NULL"],
         ["plivo_auth_token", "varchar(255) DEFAULT NULL"],
         ["plivo_numbers", "text DEFAULT NULL"],
+        ["voice_provider", "varchar(20) DEFAULT 'elevenlabs'"],
+        ["plivo_voice_en", "varchar(100) DEFAULT NULL"],
+        ["plivo_voice_te", "varchar(100) DEFAULT NULL"],
       ]) {
         const exists = await query(
           `SHOW COLUMNS FROM vc_admin_settings LIKE '${col}'`,
@@ -218,6 +224,9 @@ const SECRET_FIELDS = [
   "eleven_api_key",
 ];
 const SETTING_FIELDS = [
+  "voice_provider",
+  "plivo_voice_en",
+  "plivo_voice_te",
   "call_provider",
   "plivo_auth_id",
   "plivo_auth_token",
@@ -257,6 +266,7 @@ async function getAdminSettingsRaw() {
   return {
     ...s,
     call_provider: s.call_provider === "plivo" ? "plivo" : "twilio",
+    voice_provider: s.voice_provider === "plivo" ? "plivo" : "elevenlabs",
     twilio_numbers: parse(s.twilio_numbers),
     plivo_numbers: parse(s.plivo_numbers),
   };
@@ -283,6 +293,8 @@ async function saveAdminSettings(body = {}) {
       // blank or masked value => keep existing
       if (!v || String(v).startsWith("••••")) continue;
       v = String(v).trim();
+    } else if (f === "voice_provider") {
+      v = String(v) === "plivo" ? "plivo" : "elevenlabs";
     } else if (f === "call_provider") {
       v = String(v) === "plivo" ? "plivo" : "twilio";
     } else if (f === "twilio_numbers" || f === "plivo_numbers") {

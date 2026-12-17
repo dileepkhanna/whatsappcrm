@@ -17,6 +17,19 @@ const { emitCall } = require("./notify.js");
 const SILENCE_MS = 8000;
 const LANG_MENU_WAIT_MS = 8000;
 const MAX_HISTORY = 24;
+const END_OF_SPEECH_MS = 1300;
+// phone lines echo the AI voice back for a moment after it stops talking
+const ECHO_TAIL_MS = 600;
+// if the AI needs longer than this to think, say a short filler so the line is not silent
+const FILLER_AFTER_MS = 3000;
+
+/** True when an STT result looks like real words, not noise or a stray sound. */
+function isRealSpeech(text) {
+  const t = String(text || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").trim();
+  // letters in any script (Telugu included), at least two of them
+  const letters = t.match(/\p{L}/gu) || [];
+  return letters.length >= 2;
+}
 
 class CallSession {
   /**
@@ -42,6 +55,7 @@ class CallSession {
     this.defaultLang = prompts.normalizeLang(agent.default_language, "en");
 
     this.transcript = []; // {role:'assistant'|'user', text, lang, t}
+    this.asked = []; // numbers of the agent questions already asked (from [[ASKED:n]])
     this.state = "starting"; // starting | lang_menu | running | ending | done
     this.queue = [];
     this.busy = false;
@@ -63,6 +77,9 @@ class CallSession {
     this.vad = new audio.Vad({
       onSpeechStart: () => this._onSpeechStart(),
       onUtterance: (pcm) => this._enqueueUtterance(pcm),
+      // callers pause while thinking; 0.7 s cut answers into pieces and the AI
+      // replied to each piece, so wait longer before treating speech as finished
+      endSilenceMs: END_OF_SPEECH_MS,
     });
   }
 
@@ -191,7 +208,8 @@ class CallSession {
     this.busy = true;
     try {
       while (this.queue.length && (this.state === "running" || this.state === "lang_menu")) {
-        const pcm = this.queue.shift();
+        // everything the caller said while we were busy is ONE answer
+        const pcm = Buffer.concat(this.queue.splice(0));
         if (this.state === "lang_menu") await this._handleMenuUtterance(pcm);
         else await this._turn(pcm);
       }
@@ -219,7 +237,8 @@ class CallSession {
     }
     this.sttFailures = 0;
     console.log(`[voicecall] ${this.call.call_id} caller (${this.lang}):`, userText || "(nothing recognised)");
-    if (!userText) {
+    // ignore noise transcripts such as "...", "(noise)" or a single letter
+    if (!isRealSpeech(userText)) {
       this._armSilenceTimer();
       return;
     }
@@ -231,16 +250,39 @@ class CallSession {
     this._emit("in-progress");
 
     let reply;
+    let filler = null;
+    const fillerTimer = setTimeout(() => {
+      if (this.state === "running" && !this.playing) {
+        filler = this._playText(prompts.LINES.filler[this.lang], this.lang, { log: false }).catch(() => {});
+      }
+    }, FILLER_AFTER_MS);
     try {
       reply = await this._askLlm();
     } catch (e) {
       console.log("[voicecall] LLM error:", e.message);
       this.error = e.message;
       return this._apologiseAndEnd();
+    } finally {
+      clearTimeout(fillerTimer);
+    }
+    if (filler) await filler;
+
+    // The caller started talking again while the AI was thinking: do not talk over
+    // them. Drop this reply; the next turn answers everything they said.
+    if (this.queue.length || this.vad.speaking) {
+      console.log(`[voicecall] ${this.call.call_id} caller kept talking, dropping reply`);
+      this._armSilenceTimer();
+      return;
     }
 
     const parsed = prompts.parseReply(reply);
     if (parsed.dnc) this.dnc = true;
+    if (parsed.asked && !this.asked.includes(parsed.asked)) this.asked.push(parsed.asked);
+    console.log(
+      `[voicecall] ${this.call.call_id} AI (${this.lang}):`,
+      parsed.text,
+      parsed.asked ? `[asked ${parsed.asked}]` : "",
+    );
     if (parsed.text) await this._say(parsed.text);
     if (parsed.lang && parsed.lang !== this.lang) {
       this.lang = parsed.lang;
@@ -264,11 +306,15 @@ class CallSession {
       agent: this.agent,
       lang: this.lang,
       lead: this.lead,
+      asked: this.asked,
     });
-    const history = this.transcript.slice(-MAX_HISTORY).map((t) => ({
-      role: t.role,
-      content: t.text,
-    }));
+    // join consecutive lines from the same speaker into one message
+    const history = [];
+    for (const t of this.transcript.slice(-MAX_HISTORY)) {
+      const last = history[history.length - 1];
+      if (last && last.role === t.role) last.content += " " + t.text;
+      else history.push({ role: t.role, content: t.text });
+    }
     const messages = [{ role: "system", content: system }, ...history];
     let reply;
     try {
@@ -347,6 +393,8 @@ class CallSession {
   _sendAudio(ulaw) {
     return new Promise((resolve) => {
       this.playing = true;
+      clearTimeout(this._echoTimer);
+      this.vad.setPlaybackMode(true);
       this._playResolve = resolve;
       const markName = `play_${Date.now()}`;
       if (this.provider === "plivo") {
@@ -381,6 +429,13 @@ class CallSession {
 
   _resolvePlay() {
     clearTimeout(this._playTimer);
+    if (this.playing) {
+      // keep the stricter detection a little longer to ignore the line echo
+      clearTimeout(this._echoTimer);
+      this._echoTimer = setTimeout(() => {
+        if (!this.playing) this.vad.setPlaybackMode(false);
+      }, ECHO_TAIL_MS);
+    }
     this.playing = false;
     const r = this._playResolve;
     this._playResolve = null;
@@ -441,6 +496,7 @@ class CallSession {
 
   _clearTimers() {
     clearTimeout(this._silenceTimer);
+    clearTimeout(this._echoTimer);
     clearTimeout(this._menuTimer);
     clearTimeout(this._maxTimer);
   }

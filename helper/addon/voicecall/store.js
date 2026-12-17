@@ -20,6 +20,8 @@ const DDL = [
     plivo_auth_token varchar(255) DEFAULT NULL,
     plivo_numbers text DEFAULT NULL,
     voice_provider varchar(20) DEFAULT 'elevenlabs',
+    conversation_engine varchar(20) DEFAULT 'builtin',
+    eleven_agent_llm varchar(100) DEFAULT 'gpt-4o-mini',
     plivo_voice_en varchar(100) DEFAULT NULL,
     plivo_voice_te varchar(100) DEFAULT NULL,
     openrouter_api_key varchar(255) DEFAULT NULL,
@@ -182,6 +184,8 @@ function ensureTables() {
         ["plivo_auth_token", "varchar(255) DEFAULT NULL"],
         ["plivo_numbers", "text DEFAULT NULL"],
         ["voice_provider", "varchar(20) DEFAULT 'elevenlabs'"],
+        ["conversation_engine", "varchar(20) DEFAULT 'builtin'"],
+        ["eleven_agent_llm", "varchar(100) DEFAULT 'gpt-4o-mini'"],
         ["plivo_voice_en", "varchar(100) DEFAULT NULL"],
         ["plivo_voice_te", "varchar(100) DEFAULT NULL"],
       ]) {
@@ -192,6 +196,14 @@ function ensureTables() {
         if (exists.length === 0) {
           await query(`ALTER TABLE vc_admin_settings ADD COLUMN ${col} ${def}`, []);
         }
+      }
+      // ElevenLabs Agents engine: mirrored agent ids per language, conversation id per call
+      for (const [table, col, def] of [
+        ["vc_agents", "eleven_agent_ids", "text DEFAULT NULL"],
+        ["vc_calls", "eleven_conversation_id", "varchar(100) DEFAULT NULL"],
+      ]) {
+        const has = await query(`SHOW COLUMNS FROM ${table} LIKE '${col}'`, []);
+        if (has.length === 0) await query(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`, []);
       }
       // which phone provider placed each call (twilio_sid holds that provider's call id)
       const prov = await query(`SHOW COLUMNS FROM vc_calls LIKE 'provider'`, []);
@@ -224,6 +236,8 @@ const SECRET_FIELDS = [
   "eleven_api_key",
 ];
 const SETTING_FIELDS = [
+  "conversation_engine",
+  "eleven_agent_llm",
   "voice_provider",
   "plivo_voice_en",
   "plivo_voice_te",
@@ -267,6 +281,7 @@ async function getAdminSettingsRaw() {
     ...s,
     call_provider: s.call_provider === "plivo" ? "plivo" : "twilio",
     voice_provider: s.voice_provider === "plivo" ? "plivo" : "elevenlabs",
+    conversation_engine: s.conversation_engine === "eleven_agent" ? "eleven_agent" : "builtin",
     twilio_numbers: parse(s.twilio_numbers),
     plivo_numbers: parse(s.plivo_numbers),
   };
@@ -293,6 +308,8 @@ async function saveAdminSettings(body = {}) {
       // blank or masked value => keep existing
       if (!v || String(v).startsWith("••••")) continue;
       v = String(v).trim();
+    } else if (f === "conversation_engine") {
+      v = String(v) === "eleven_agent" ? "eleven_agent" : "builtin";
     } else if (f === "voice_provider") {
       v = String(v) === "plivo" ? "plivo" : "elevenlabs";
     } else if (f === "call_provider") {

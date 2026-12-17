@@ -96,7 +96,11 @@ class Vad {
     threshold = 700,
     startFrames = 4, // 80 ms of voice to trigger
     endSilenceMs = 700,
-    minUtteranceMs = 300,
+    minUtteranceMs = 400,
+    // while the AI is talking, only loud, sustained speech counts (barge-in).
+    // This keeps line echo and background noise from being heard as the caller.
+    bargeThreshold = 2200,
+    bargeStartFrames = 15, // 300 ms
     maxUtteranceMs = 15000,
     preRollFrames = 6,
   } = {}) {
@@ -108,6 +112,9 @@ class Vad {
     this.minFrames = Math.ceil(minUtteranceMs / 20);
     this.maxFrames = Math.ceil(maxUtteranceMs / 20);
     this.preRollFrames = preRollFrames;
+    this.bargeThreshold = bargeThreshold;
+    this.bargeStartFrames = bargeStartFrames;
+    this.playbackMode = false;
 
     this.pending = Buffer.alloc(0);
     this.preRoll = [];
@@ -122,6 +129,16 @@ class Vad {
   setPaused(p) {
     this.paused = p;
     if (p) this._reset();
+  }
+
+  /** True while the AI audio is playing (and shortly after): stricter speech detection. */
+  setPlaybackMode(on) {
+    if (this.playbackMode === on) return;
+    this.playbackMode = on;
+    if (!this.speaking) {
+      this.voicedRun = 0;
+      this.preRoll = [];
+    }
   }
 
   _reset() {
@@ -143,13 +160,14 @@ class Vad {
   }
 
   _frame(frame) {
-    const voiced = rmsUlaw(frame) >= this.threshold;
+    const strict = this.playbackMode && !this.speaking;
+    const voiced = rmsUlaw(frame) >= (strict ? this.bargeThreshold : this.threshold);
 
     if (!this.speaking) {
       this.preRoll.push(frame);
       if (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
       this.voicedRun = voiced ? this.voicedRun + 1 : 0;
-      if (this.voicedRun >= this.startFrames) {
+      if (this.voicedRun >= (strict ? this.bargeStartFrames : this.startFrames)) {
         this.speaking = true;
         this.silenceRun = 0;
         this.frames = [...this.preRoll];

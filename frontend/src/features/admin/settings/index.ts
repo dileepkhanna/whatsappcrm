@@ -1,0 +1,11 @@
+export { default as AdminSmtp } from './Smtp';
+export { default as AdminSocialLogin } from './SocialLogin';
+export { default as AdminSiteSettings } from './SiteSettings';
+export { default as AdminTheme } from './Theme';
+export { default as AdminTranslation } from './Translation';
+export { default as AdminUpdate } from './Update';
+export { default as AdminQrPlugin } from './QrPlugin';
+export { default as AdminInstagram } from './Instagram';
+export { default as AdminNotification } from './Notification';
+export { default as AdminWaEmbed } from './WaEmbed';
+export { default as AdminTelegram } from './Telegram';

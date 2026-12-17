@@ -140,7 +140,11 @@ describe("prompts", () => {
 
   test("parseReply extracts control tags and strips them", () => {
     const r = prompts.parseReply("Thanks, bye. [[LANG:te]] [[END]] [[DNC]]");
-    expect(r).toEqual({ text: "Thanks, bye.", end: true, dnc: true, lang: "te" });
+    expect(r).toEqual({ text: "Thanks, bye.", end: true, dnc: true, lang: "te", asked: null });
+    expect(prompts.parseReply("Okay. When do you want to start? [[ASKED:3]]")).toMatchObject({
+      text: "Okay. When do you want to start?",
+      asked: 3,
+    });
     expect(prompts.parseReply("Hello **there**").text).toBe("Hello there");
     expect(prompts.parseReply("x [[LANG:fr]]").lang).toBeNull();
   });

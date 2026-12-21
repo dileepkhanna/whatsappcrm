@@ -406,12 +406,13 @@ router.post("/agents/preview", ...U, (req, res) => {
   }
 });
 
-// Test call: only to the number saved on the user's own profile, to prevent
-// abuse of the shared Twilio account.
+// Test call: to the mobile number saved on the user's profile, or to another number the
+// user types in (they confirm they may call it). Both count toward the 10 test calls a day,
+// and numbers on the do-not-call list are refused.
 router.post("/agents/test_call", ...U, async (req, res) => {
   try {
     const uid = req.decode.uid;
-    const { agent_id, language } = req.body || {};
+    const { agent_id, language, phone } = req.body || {};
     const [agent] = await query(`SELECT * FROM vc_agents WHERE agent_id = ? AND uid = ?`, [agent_id, uid]);
     if (!agent) return res.json({ success: false, msg: "Agent not found" });
 
@@ -420,13 +421,22 @@ router.post("/agents/test_call", ...U, async (req, res) => {
       return res.json({ success: false, msg: "AI Phone Calling is not configured by the admin yet." });
     }
 
-    const [user] = await query(`SELECT mobile_with_country_code FROM user WHERE uid = ?`, [uid]);
-    const to = ingest.normalizePhone(user?.mobile_with_country_code, "91");
-    if (!to) {
-      return res.json({
-        success: false,
-        msg: "Add your mobile number with country code in your profile. Test calls go only to your own number.",
-      });
+    let to;
+    if (phone != null && String(phone).trim() !== "") {
+      to = ingest.normalizePhone(String(phone).slice(0, 30), "91");
+      if (!to) return res.json({ success: false, msg: "That phone number is not valid. Include the country code, for example +919876543210." });
+      if (await ingest.isDnc(uid, to)) {
+        return res.json({ success: false, msg: "That number is on your do-not-call list." });
+      }
+    } else {
+      const [user] = await query(`SELECT mobile_with_country_code FROM user WHERE uid = ?`, [uid]);
+      to = ingest.normalizePhone(user?.mobile_with_country_code, "91");
+      if (!to) {
+        return res.json({
+          success: false,
+          msg: "Add your mobile number with country code in your profile, or type the number to call.",
+        });
+      }
     }
 
     const [today] = await query(

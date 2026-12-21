@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Paper, Typography, Button, TextField, MenuItem, IconButton, Chip, Tooltip, Drawer,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert, CircularProgress, Stepper, Step,
@@ -159,13 +159,16 @@ const Transcript = ({ lines }: { lines: VcTranscriptLine[] }) => {
 const TestCallDialog = ({ agent, onClose }: { agent: VcAgent | null; onClose: () => void }) => {
   const [lang, setLang] = useState<VcLang | ''>('');
   const [callId, setCallId] = useState<string | null>(null);
+  const [phone, setPhone] = useState('');
 
   useEffect(() => {
-    if (agent) { setLang(''); setCallId(null); }
+    if (agent) { setLang(''); setCallId(null); setPhone(''); }
   }, [agent]);
 
   const start = useMutation({
-    mutationFn: () => voiceCallAPI.testCall(agent!.agent_id, lang),
+    mutationFn: () => (phone.trim()
+      ? voiceCallAPI.testCall(agent!.agent_id, lang, phone.trim())
+      : voiceCallAPI.testCall(agent!.agent_id, lang)),
     onSuccess: (res) => {
       if (res.data?.success) {
         toast.success(res.data.msg);
@@ -213,9 +216,13 @@ const TestCallDialog = ({ agent, onClose }: { agent: VcAgent | null; onClose: ()
         {!callId ? (
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              The agent will call the mobile number saved in your profile (up to 10 test calls a day).
-              Test calls count toward your minutes.
+              The agent calls the mobile number saved in your profile, or the number you type below
+              (up to 10 test calls a day). Test calls count toward your minutes.
             </Typography>
+            <TextField fullWidth size="small" label="Phone number to call" value={phone} sx={{ mb: 2 }}
+              placeholder="Leave empty to use my profile number"
+              onChange={(e) => setPhone(e.target.value)}
+              helperText="With country code, for example +919876543210. Only call people who agree to receive it." />
             <TextField select fullWidth size="small" label="Language" value={lang} slotProps={SHOW_EMPTY_OPTION}
               onChange={(e) => setLang(e.target.value as VcLang | '')}>
               <MenuItem value="">Let me choose on the call (press 1 or 2)</MenuItem>
@@ -235,7 +242,7 @@ const TestCallDialog = ({ agent, onClose }: { agent: VcAgent | null; onClose: ()
             </Typography>
             {stalled && phase === 'dialing' && (
               <Alert severity="warning" sx={{ mb: 1.5, borderRadius: 2 }}>
-                Still waiting for the phone network. If this continues, ask your admin to check Twilio settings
+                Still waiting for the phone network. If this continues, ask your admin to check the phone provider settings
                 and that the server public URL is reachable.
               </Alert>
             )}
@@ -251,7 +258,7 @@ const TestCallDialog = ({ agent, onClose }: { agent: VcAgent | null; onClose: ()
         {!callId ? (
           <Button variant="contained" onClick={() => start.mutate()} disabled={start.isPending}
             startIcon={start.isPending ? <CircularProgress size={16} color="inherit" /> : <CallIcon />}>
-            Call me
+            {phone.trim() ? 'Call this number' : 'Call me'}
           </Button>
         ) : phase === 'ended' && (
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => setCallId(null)}>

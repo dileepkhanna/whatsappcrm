@@ -467,6 +467,55 @@ describe("campaign start gates", () => {
   });
 });
 
+// ─── test call: own number or a number typed in ─────────────────────────────
+describe("test call number", () => {
+  const db = (extra = []) =>
+    useDb([
+      ...extra, // the first matching handler wins, so overrides go first
+      [/FROM vc_agents WHERE agent_id/, () => [{ agent_id: "ag1", uid: "u1" }]],
+      [/mobile_with_country_code/, () => [{ mobile_with_country_code: "919876543210" }]],
+      [/COUNT\(\*\) AS n FROM vc_calls/, () => [{ n: 0 }]],
+    ]);
+  const call = (body = {}) =>
+    request(app).post("/api/voice_call/agents/test_call").set("x-plan", PLAN).send({ agent_id: "ag1", ...body });
+  const dialledTo = () => mockPlaceCall.mock.calls[0]?.[0]?.to;
+
+  test("calls the profile number when none is typed", async () => {
+    db();
+    expect((await call()).body.success).toBe(true);
+    expect(dialledTo()).toBe("+919876543210");
+  });
+
+  test("calls the number the user types instead", async () => {
+    const calls = db();
+    expect((await call({ phone: "98765 11111" })).body.success).toBe(true);
+    expect(dialledTo()).toBe("+919876511111");
+    expect(calls.some((c) => /INSERT INTO vc_calls/.test(c.sql) && c.params.includes("+919876511111"))).toBe(true);
+  });
+
+  test("rejects an invalid typed number and does not dial", async () => {
+    db();
+    const res = await call({ phone: "abc" });
+    expect(res.body.success).toBe(false);
+    expect(res.body.msg).toMatch(/not valid/);
+    expect(mockPlaceCall).not.toHaveBeenCalled();
+  });
+
+  test("refuses a typed number on the do-not-call list", async () => {
+    db([[/FROM vc_dnc/, () => [{ id: 1 }]]]);
+    const res = await call({ phone: "+919876511111" });
+    expect(res.body.msg).toMatch(/do-not-call/);
+    expect(mockPlaceCall).not.toHaveBeenCalled();
+  });
+
+  test("the daily limit also applies to typed numbers", async () => {
+    db([[/COUNT\(\*\) AS n FROM vc_calls/, () => [{ n: 10 }]]]);
+    const res = await call({ phone: "+919876511111" });
+    expect(res.body.msg).toMatch(/Daily test call limit/);
+    expect(mockPlaceCall).not.toHaveBeenCalled();
+  });
+});
+
 // ─── admin settings are masked (Req 1.2) ────────────────────────────────────
 describe("admin settings", () => {
   test("GET returns what the store masks, never raw secrets", async () => {

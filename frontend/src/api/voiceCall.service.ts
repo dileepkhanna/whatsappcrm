@@ -148,8 +148,8 @@ export const voiceCallAPI = {
   deleteAgent: (agent_id: string) => client.post(`${B}/agents/delete`, { agent_id }),
   duplicateAgent: (agent_id: string) => client.post(`${B}/agents/duplicate`, { agent_id }),
   previewAgent: (data: Record<string, unknown>) => client.post(`${B}/agents/preview`, data),
-  testCall: (agent_id: string, language: VcLang | '') =>
-    client.post(`${B}/agents/test_call`, { agent_id, language }),
+  testCall: (agent_id: string, language: VcLang | '', phone?: string) =>
+    client.post(`${B}/agents/test_call`, phone ? { agent_id, language, phone } : { agent_id, language }),
 
   // campaigns
   getCampaigns: () => client.get(`${B}/campaigns`),

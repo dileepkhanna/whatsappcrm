@@ -39,9 +39,9 @@ function wrap(err) {
   return e;
 }
 
-async function placeCall({ settings, to, callId }) {
+async function placeCall({ settings, to, callId, fromNumber }) {
   const auth = getAuth(settings);
-  const from = pickFromNumber(settings);
+  const from = fromNumber || pickFromNumber(settings);
   const base = publicBase();
   try {
     const res = await axios.post(

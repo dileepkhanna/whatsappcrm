@@ -59,7 +59,7 @@ export const PLAN_GATE_RULES: PlanGateRule[] = [
   { prefix: '/user/wa-call-logs', flag: 'allow_wa_call', label: 'AI WhatsApp Calling' },
   { prefix: '/user/setup-wa-calls', flag: 'allow_wa_call', label: 'AI WhatsApp Calling' },
 
-  // AI Phone Calling (Twilio)
+  // AI Phone Calling
   { prefix: '/user/voice-dashboard', flag: 'allow_ai_voice', label: 'AI Phone Calling' },
   { prefix: '/user/voice-agents', flag: 'allow_ai_voice', label: 'AI Phone Calling' },
   { prefix: '/user/voice-campaigns', flag: 'allow_ai_voice', label: 'AI Phone Calling' },

@@ -41,9 +41,7 @@ const VoiceUsageDnc = () => {
 
   if (blocked) return <NotAllowed msg={blocked} />;
 
-  const cap: number = usage?.cap || 0;
   const used: number = usage?.used || 0;
-  const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
 
   return (
     <Box sx={PAGE_SX}>
@@ -53,18 +51,17 @@ const VoiceUsageDnc = () => {
         {isError ? <ErrorState onRetry={() => refetch()} /> : (
           <Box sx={{ display: 'flex', gap: 3, alignItems: 'center', flexWrap: 'wrap' }}>
             {isLoading ? <Skeleton variant="circular" width={120} height={120} /> : (
-              <ProgressRing size={120} value={pct} label={cap > 0 ? `${pct}%` : used} sub={cap > 0 ? 'used' : 'min'} />
+              <ProgressRing size={120} value={0} label={used} sub="min" />
             )}
             <Box sx={{ flex: 1, minWidth: 220 }}>
               <Typography sx={{ fontWeight: 700 }}>Minutes this month {usage?.month ? `(${usage.month})` : ''}</Typography>
               {isLoading ? <Skeleton width={160} height={44} /> : (
                 <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5 }}>
-                  {used} <Typography component="span" color="text.secondary">/ {cap} min</Typography>
+                  {used} <Typography component="span" color="text.secondary">min</Typography>
                 </Typography>
               )}
-              {!isLoading && cap > 0 && <Typography variant="body2" color={pct >= 90 ? 'error' : 'text.secondary'}>{usage?.remaining ?? 0} minutes left</Typography>}
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-                Each call is rounded up to the next full minute. Campaigns pause automatically when the limit is reached.
+                Each call is rounded up to the next full minute. There is no monthly limit on minutes.
               </Typography>
             </Box>
           </Box>

@@ -61,16 +61,14 @@ const PLAN_FEATURES: { key: string; label: string }[] = [
   { key: 'wa_warmer',       label: 'WA Warmer' },
   { key: 'rest_api_qr',     label: 'QR REST API' },
   { key: 'instagram_inbox', label: 'Instagram Inbox' },
-  { key: 'allow_wa_call',   label: 'AI WhatsApp Calling' },
   { key: 'allow_ai_voice',  label: 'AI Phone Calling' },
-  { key: 'ai_voice_minutes', label: 'AI Phone minutes / month' },
   { key: 'allow_webhook',   label: 'Webhook Automation' },
   { key: 'allow_chat_widget', label: 'Chat Widget' },
   { key: 'allow_agents',    label: 'Team Agents' },
 ];
 
 // numeric limits shown with a count chip
-const COUNT_FEATURES = ['contact_limit', 'qr_account', 'ai_voice_minutes'];
+const COUNT_FEATURES = ['contact_limit', 'qr_account'];
 
 const addonPriceLabel = (a: any) => {
   const price = Number(a.price ?? 0);
@@ -328,17 +326,20 @@ const PlanCard = ({
       elevation={0}
       sx={{
         position: 'relative',
-        borderRadius: 4,
+        borderRadius: 3,
         overflow: 'visible',
         height: '100%',
+        width: '100%',
+        maxWidth: 320,
+        mx: 'auto',
         display: 'flex',
         flexDirection: 'column',
-        border: '2px solid',
+        border: '1.5px solid',
         borderColor: isCurrent || popular ? ACCENT : 'divider',
         bgcolor: 'background.paper',
-        boxShadow: popular ? '0 18px 40px rgba(0,168,132,0.16)' : 'none',
+        boxShadow: popular ? '0 10px 24px rgba(0,168,132,0.14)' : 'none',
         transition: 'transform .2s ease, box-shadow .2s ease, border-color .2s ease',
-        '&:hover': { transform: 'translateY(-4px)', boxShadow: '0 18px 40px rgba(0,0,0,0.12)', borderColor: ACCENT },
+        '&:hover': { transform: 'translateY(-2px)', boxShadow: '0 10px 24px rgba(0,0,0,0.10)', borderColor: ACCENT },
       }}
     >
       {(popular || isCurrent) && (
@@ -347,38 +348,38 @@ const PlanCard = ({
           label={isCurrent ? 'Your current plan' : 'Most popular'}
           size="small"
           sx={{
-            position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)',
-            bgcolor: ACCENT, color: '#fff', fontWeight: 700, fontSize: 11.5, px: 0.5,
+            position: 'absolute', top: -11, left: '50%', transform: 'translateX(-50%)',
+            bgcolor: ACCENT, color: '#fff', fontWeight: 700, fontSize: 11, height: 22, px: 0.25,
             boxShadow: '0 4px 10px rgba(0,0,0,0.15)',
           }}
         />
       )}
 
-      <CardContent sx={{ p: { xs: 2.5, md: 3.5 }, flex: 1, display: 'flex', flexDirection: 'column', gap: 0 }}>
+      <CardContent sx={{ p: { xs: 2, md: 2.25 }, '&:last-child': { pb: { xs: 2, md: 2.25 } }, flex: 1, display: 'flex', flexDirection: 'column', gap: 0 }}>
         {/* Title + type */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5, flexWrap: 'wrap' }}>
-          <Typography sx={{ fontWeight: 800, fontSize: '1.2rem', letterSpacing: '-0.3px' }}>{plan.title}</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mb: 0.25, flexWrap: 'wrap' }}>
+          <Typography sx={{ fontWeight: 800, fontSize: '1.05rem', letterSpacing: '-0.2px' }}>{plan.title}</Typography>
           {isTrial && <Chip label="Free trial" size="small" sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, height: 22, fontSize: 11 }} />}
           {isAddon && <Chip label="Add-on" size="small" sx={{ bgcolor: ACCENT_SOFT, color: ACCENT_DARK, fontWeight: 700, height: 22, fontSize: 11 }} />}
         </Box>
         {plan.short_description && (
-          <Typography sx={{ color: 'text.secondary', fontSize: 13, lineHeight: 1.5, mb: 1.5, minHeight: 20 }}>
+          <Typography sx={{ color: 'text.secondary', fontSize: 12.5, lineHeight: 1.4, mb: 1, textAlign: 'center' }}>
             {plan.short_description}
           </Typography>
         )}
 
         {/* Price */}
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: isSales ? '1.9rem' : '2.4rem', lineHeight: 1, color: ACCENT_DARK, letterSpacing: '-1px' }}>
+        <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 0.75, flexWrap: 'wrap', mt: 0.5 }}>
+          <Typography sx={{ fontWeight: 800, fontSize: isSales ? '1.5rem' : '1.9rem', lineHeight: 1, color: ACCENT_DARK, letterSpacing: '-0.5px' }}>
             {isSales ? 'Custom pricing' : price === 0 ? 'Free' : `₹${price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`}
           </Typography>
           {!isSales && price > 0 && (
-            <Typography sx={{ color: 'text.secondary', fontSize: 14 }}>
+            <Typography sx={{ color: 'text.secondary', fontSize: 12.5 }}>
               / {Number(plan.plan_duration_in_days)} days
             </Typography>
           )}
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.75, minHeight: 24, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mt: 0.5, minHeight: 20, flexWrap: 'wrap' }}>
           {isSales && (
             <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>Tailored to your business. Talk to our sales team.</Typography>
           )}
@@ -404,9 +405,9 @@ const PlanCard = ({
           disabled={loading || addonLocked}
           startIcon={addonLocked && !loading ? <LockIcon /> : undefined}
           sx={{
-            mt: 2.5, mb: 2.5, borderRadius: 3, fontWeight: 700, textTransform: 'none', py: 1.3, fontSize: 15, boxShadow: 'none',
+            mt: 1.5, mb: 1.5, borderRadius: 2, fontWeight: 700, textTransform: 'none', py: 0.8, fontSize: 14, boxShadow: 'none',
             ...(isCurrent || addonLocked
-              ? { borderColor: ACCENT, color: ACCENT_DARK, borderWidth: 2, '&:hover': { borderWidth: 2, bgcolor: ACCENT_SOFT } }
+              ? { borderColor: ACCENT, color: ACCENT_DARK, borderWidth: 1.5, '&:hover': { borderWidth: 1.5, bgcolor: ACCENT_SOFT } }
               : { bgcolor: ACCENT_DARK, color: '#fff', '&:hover': { bgcolor: ACCENT, boxShadow: '0 8px 18px rgba(0,0,0,0.18)' } }),
           }}
         >
@@ -415,32 +416,32 @@ const PlanCard = ({
 
         {/* Key limits as tiles */}
         {highlights.length > 0 && (
-          <Box sx={{ display: 'grid', gridTemplateColumns: highlights.length > 1 ? '1fr 1fr' : '1fr', gap: 1, mb: 2 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: highlights.length > 1 ? '1fr 1fr' : '1fr', gap: 0.75, mb: 1.25 }}>
             {highlights.map(f => (
-              <Box key={f.key} sx={{ bgcolor: ACCENT_SOFT, borderRadius: 2.5, px: 1.5, py: 1 }}>
-                <Typography sx={{ fontWeight: 800, fontSize: '1.15rem', color: ACCENT_DARK, lineHeight: 1.2 }}>
+              <Box key={f.key} sx={{ bgcolor: ACCENT_SOFT, borderRadius: 2, px: 1.25, py: 0.6, textAlign: 'center' }}>
+                <Typography sx={{ fontWeight: 800, fontSize: '1rem', color: ACCENT_DARK, lineHeight: 1.2 }}>
                   {Number(plan[f.key]).toLocaleString('en-IN')}
                 </Typography>
-                <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{f.label}</Typography>
+                <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>{f.label}</Typography>
               </Box>
             ))}
           </Box>
         )}
 
         {/* Included */}
-        <Typography sx={{ fontWeight: 700, fontSize: 11.5, letterSpacing: 0.6, color: 'text.secondary', mb: 1 }}>
+        <Typography sx={{ fontWeight: 700, fontSize: 10.5, letterSpacing: 0.6, color: 'text.secondary', mb: 0.75 }}>
           {isAddon ? 'WHAT YOU GET' : 'INCLUDED'}
         </Typography>
-        <Stack spacing={1.1} sx={{ mb: notIncluded.length ? 1.5 : 2 }}>
+        <Stack spacing={0.6} sx={{ mb: notIncluded.length ? 1 : 0.5 }}>
           {plainIncluded.length === 0 && highlights.length === 0 && (
             <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Basic access</Typography>
           )}
           {plainIncluded.map(f => (
-            <Box key={f.key} sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-              <Box sx={{ width: 20, height: 20, borderRadius: '50%', bgcolor: ACCENT_SOFT, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-                <CheckIcon sx={{ fontSize: 14, color: ACCENT_DARK }} />
+            <Box key={f.key} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Box sx={{ width: 16, height: 16, borderRadius: '50%', bgcolor: ACCENT_SOFT, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                <CheckIcon sx={{ fontSize: 11, color: ACCENT_DARK }} />
               </Box>
-              <Typography sx={{ fontSize: 14 }}>{f.label}</Typography>
+              <Typography sx={{ fontSize: 12.5, lineHeight: 1.3 }}>{f.label}</Typography>
             </Box>
           ))}
         </Stack>
@@ -452,18 +453,18 @@ const PlanCard = ({
               size="small"
               onClick={() => setShowMissing(s => !s)}
               endIcon={showMissing ? <CollapseIcon /> : <ExpandIcon />}
-              sx={{ alignSelf: 'flex-start', textTransform: 'none', fontWeight: 600, color: 'text.secondary', px: 0.5, mb: 0.5 }}
+              sx={{ alignSelf: 'flex-start', textTransform: 'none', fontWeight: 600, fontSize: 12, color: 'text.secondary', px: 0.5, py: 0, minHeight: 0, mb: 0.25 }}
             >
               {showMissing ? 'Hide' : 'See'} {notIncluded.length} not included
             </Button>
             <Collapse in={showMissing} unmountOnExit>
-              <Stack spacing={1} sx={{ pt: 0.5, pb: 1.5 }}>
+              <Stack spacing={0.6} sx={{ pt: 0.5, pb: 1 }}>
                 {notIncluded.map(f => (
-                  <Box key={f.key} sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-                    <Box sx={{ width: 20, height: 20, borderRadius: '50%', bgcolor: 'action.hover', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-                      <CloseIcon sx={{ fontSize: 13, color: 'text.disabled' }} />
+                  <Box key={f.key} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Box sx={{ width: 16, height: 16, borderRadius: '50%', bgcolor: 'action.hover', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                      <CloseIcon sx={{ fontSize: 10, color: 'text.disabled' }} />
                     </Box>
-                    <Typography sx={{ fontSize: 13.5, color: 'text.disabled', textDecoration: 'line-through' }}>{f.label}</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.disabled', textDecoration: 'line-through' }}>{f.label}</Typography>
                   </Box>
                 ))}
               </Stack>
@@ -473,15 +474,15 @@ const PlanCard = ({
 
         {/* Add-ons (charged separately) */}
         {!isAddon && addons.length > 0 && (
-          <Box sx={{ mt: 'auto', pt: 1.75, borderTop: '1px dashed', borderColor: 'divider' }}>
-            <Typography sx={{ fontWeight: 700, fontSize: 11.5, letterSpacing: 0.6, color: 'text.secondary', mb: 1 }}>
+          <Box sx={{ mt: 'auto', pt: 1.25, borderTop: '1px dashed', borderColor: 'divider' }}>
+            <Typography sx={{ fontWeight: 700, fontSize: 10.5, letterSpacing: 0.6, color: 'text.secondary', mb: 0.75 }}>
               ADD-ONS · CHARGED SEPARATELY
             </Typography>
-            <Stack spacing={1}>
+            <Stack spacing={0.6}>
               {addons.map((a: any) => (
                 <Box key={a.id} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
-                  <Typography sx={{ fontWeight: 600, fontSize: 13 }}>+ {a.title}</Typography>
-                  <Typography sx={{ fontSize: 12, color: '#6d28d9', fontWeight: 700, whiteSpace: 'nowrap' }}>{addonPriceLabel(a)}</Typography>
+                  <Typography sx={{ fontWeight: 600, fontSize: 12 }}>+ {a.title}</Typography>
+                  <Typography sx={{ fontSize: 11, color: '#6d28d9', fontWeight: 700, whiteSpace: 'nowrap' }}>{addonPriceLabel(a)}</Typography>
                 </Box>
               ))}
             </Stack>
@@ -614,12 +615,13 @@ const Subscription = () => {
 
   const cardGrid = (count: number) => ({
     display: 'grid',
-    gap: { xs: 2.5, md: 3 },
+    gap: { xs: 2.5, md: 2.5 },
     gridTemplateColumns: {
-      xs: '1fr',
-      sm: count > 1 ? 'repeat(2, 1fr)' : '1fr',
-      lg: `repeat(${Math.min(Math.max(count, 1), 3)}, 1fr)`,
+      xs: 'minmax(0, 320px)',
+      sm: count > 1 ? 'repeat(2, minmax(0, 320px))' : 'minmax(0, 320px)',
+      lg: `repeat(${Math.min(Math.max(count, 1), 3)}, minmax(0, 320px))`,
     },
+    justifyContent: 'center',
     alignItems: 'stretch',
     pt: 1.5,
   });

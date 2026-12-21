@@ -80,7 +80,6 @@ interface Plan {
   allow_chat_widget: boolean;
   allow_agents: boolean;
   allow_ai_voice: boolean;
-  ai_voice_minutes: number;
   plan_type: 'base' | 'addon';
   /** 'contact_sales' = enterprise plan: no price, no online checkout */
   pricing_mode: 'fixed' | 'contact_sales';
@@ -120,7 +119,6 @@ const emptyPlan: Omit<Plan, 'id' | 'createdAt'> = {
   allow_chat_widget: false,
   allow_agents: false,
   allow_ai_voice: false,
-  ai_voice_minutes: 0,
   plan_type: 'base',
   pricing_mode: 'fixed',
   sales_contact: '',
@@ -158,9 +156,8 @@ const FEATURE_GROUPS = {
   automation: {
     label: 'Automation & Add-ons',
     items: [
-      { key: 'allow_wa_call', label: 'AI WhatsApp Calling', icon: <CallIcon sx={{ fontSize: 16 }} /> },
-      { key: 'allow_ai_voice', label: 'AI Phone Calling (Twilio)', icon: <CallIcon sx={{ fontSize: 16 }} /> },
-      { key: 'ai_voice_minutes', label: 'AI Phone minutes / month', type: 'number', icon: <CallIcon sx={{ fontSize: 16 }} /> },
+      // AI WhatsApp Calling is hidden for now (flag allow_wa_call is kept in the data)
+      { key: 'allow_ai_voice', label: 'AI Phone Calling', icon: <CallIcon sx={{ fontSize: 16 }} /> },
       { key: 'allow_webhook', label: 'Webhook Automation', icon: <WebhookIcon sx={{ fontSize: 16 }} /> },
       { key: 'allow_chat_widget', label: 'Chat Widget', icon: <WidgetIcon sx={{ fontSize: 16 }} /> },
       { key: 'allow_agents', label: 'Team Agents', icon: <AgentsIcon sx={{ fontSize: 16 }} /> },
@@ -257,7 +254,6 @@ const ManagePlans = () => {
         allow_chat_widget: Boolean(plan.allow_chat_widget),
         allow_agents: Boolean(plan.allow_agents),
         allow_ai_voice: Boolean(plan.allow_ai_voice),
-        ai_voice_minutes: Number(plan.ai_voice_minutes) || 0,
         plan_type: plan.plan_type === 'addon' ? 'addon' : 'base',
         pricing_mode: plan.pricing_mode === 'contact_sales' ? 'contact_sales' : 'fixed',
         sales_contact: plan.sales_contact || '',

@@ -441,6 +441,42 @@ const AgentEditor = ({
   );
 };
 
+/** The number the user's AI calls come from. Only the user and the admin can see it. */
+const MyCallingNumber = () => {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ['vc-my-number'], queryFn: voiceCallAPI.getMyNumber });
+  const saved: string = data?.data?.data?.phone || '';
+  const [value, setValue] = useState('');
+  useEffect(() => { setValue(saved); }, [saved]);
+
+  const save = useMutation({
+    mutationFn: (phone: string) => voiceCallAPI.saveMyNumber(phone),
+    onSuccess: (r) => {
+      if (r.data?.success) { toast.success(r.data.msg); qc.invalidateQueries({ queryKey: ['vc-my-number'] }); }
+      else toast.error(r.data?.msg || 'Failed');
+    },
+    onError: () => toast.error('Something went wrong'),
+  });
+
+  return (
+    <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderRadius: 3, display: 'flex', gap: 2, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+      <Box sx={{ flex: '1 1 260px' }}>
+        <Typography sx={{ fontWeight: 700 }}>My calling number</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Your AI calls show this number to the customer. Add it with the country code. It must be a number
+          your admin has set up for calling. Leave it empty to use the shared numbers.
+        </Typography>
+      </Box>
+      <TextField size="small" label="Calling number" placeholder="+912269854758" value={value}
+        onChange={(e) => setValue(e.target.value)} sx={{ minWidth: 240 }} />
+      <Button variant="contained" disabled={save.isPending || value.trim() === saved}
+        onClick={() => save.mutate(value.trim())}>
+        {save.isPending ? 'Saving…' : 'Save'}
+      </Button>
+    </Paper>
+  );
+};
+
 // ─── page ─────────────────────────────────────────────────────────────────────
 const VoiceAgents = () => {
   const qc = useQueryClient();
@@ -498,6 +534,8 @@ const VoiceAgents = () => {
         subtitle="Define how the AI talks on your phone calls"
         actions={<Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing(emptyForm)}>New agent</Button>}
       />
+
+      <MyCallingNumber />
 
       {isLoading ? (
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)', xl: 'repeat(3, 1fr)' } }}>

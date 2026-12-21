@@ -213,6 +213,50 @@ router.post("/admin/settings/test", adminValidator, async (req, res) => {
   res.json({ success: true, data: results });
 });
 
+// Outbound number per user. A user without an assigned number uses the shared pool.
+router.get("/admin/user_numbers", adminValidator, async (req, res) => {
+  try {
+    const settings = await store.getAdminSettingsRaw();
+    const q = String(req.query.q || "").trim().slice(0, 80);
+    const like = `%${q}%`;
+    const users = await query(
+      `SELECT uid, name, email FROM user ${q ? "WHERE name LIKE ? OR email LIKE ? OR uid = ?" : ""} ORDER BY name LIMIT 200`,
+      q ? [like, like, q] : [],
+    );
+    const assigned = new Map((await store.listUserNumbers()).map((r) => [r.uid, r.phone]));
+    res.json({
+      success: true,
+      data: {
+        provider: telephony.providerOf(settings),
+        pool: telephony.poolOf(settings),
+        users: users.map((u) => ({ ...u, phone: assigned.get(u.uid) || "" })),
+      },
+    });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+router.post("/admin/user_numbers", adminValidator, async (req, res) => {
+  try {
+    const { uid, phone } = req.body || {};
+    const [user] = await query(`SELECT uid FROM user WHERE uid = ?`, [String(uid || "")]);
+    if (!user) return res.json({ success: false, msg: "User not found" });
+    const settings = await store.getAdminSettingsRaw();
+    const want = String(phone || "").trim();
+    if (want) {
+      const phone = ingest.normalizePhone(want);
+      if (!phone) return res.json({ success: false, msg: "Enter the number with the country code" });
+      await store.setUserNumber(user.uid, phone);
+      return res.json({ success: true, msg: "Number saved", data: { phone } });
+    }
+    await store.setUserNumber(user.uid, "");
+    res.json({ success: true, msg: "User now uses the shared numbers", data: { phone: "" } });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
 router.get("/admin/overview", adminValidator, async (req, res) => {
   try {
     const month = store.monthKey();
@@ -391,10 +435,6 @@ router.post("/agents/test_call", ...U, async (req, res) => {
     );
     if (Number(today.n) >= 10) return res.json({ success: false, msg: "Daily test call limit (10) reached" });
 
-    const cap = await store.getPlanMinutesCap(uid);
-    if ((await store.getUsage(uid)) >= cap) {
-      return res.json({ success: false, msg: "Your monthly call minutes are used up" });
-    }
 
     const callId = store.newId("call");
     const lang = ["en", "te"].includes(language) ? language : null;
@@ -404,7 +444,7 @@ router.post("/agents/test_call", ...U, async (req, res) => {
       [uid, callId, agent.agent_id, to, lang],
     );
     try {
-      const { sid, from, provider } = await telephony.placeCall({ settings, to, callId });
+      const { sid, from, provider } = await telephony.placeCall({ settings, to, callId, uid });
       await query(
         `UPDATE vc_calls SET twilio_sid = ?, from_number = ?, provider = ?, status = 'initiated' WHERE call_id = ?`,
         [sid, from, provider, callId],
@@ -422,6 +462,33 @@ router.post("/agents/test_call", ...U, async (req, res) => {
   }
 });
 
+// The calling number each user adds for themselves. Only that user and the admin can see it.
+router.get("/my_number", ...U, async (req, res) => {
+  try {
+    res.json({ success: true, data: { phone: (await store.getUserNumber(req.decode.uid)) || "" } });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+router.post("/my_number", ...U, async (req, res) => {
+  try {
+    const raw = String(req.body?.phone || "").trim();
+    if (!raw) {
+      await store.setUserNumber(req.decode.uid, "");
+      return res.json({ success: true, msg: "Number removed. Your calls use the shared numbers.", data: { phone: "" } });
+    }
+    // the number must include the country code, e.g. +91 22 6985 4758
+    const phone = raw.startsWith("+") ? ingest.normalizePhone(raw) : null;
+    if (!phone) {
+      return res.json({ success: false, msg: "Enter the number with the country code, for example +912269854758" });
+    }
+    await store.setUserNumber(req.decode.uid, phone);
+    res.json({ success: true, msg: "Calling number saved", data: { phone } });
+  } catch (e) {
+    fail(res, e);
+  }
+});
 // ═══════════════════════════════════════════════════════════════════════════
 // USER: campaigns
 // ═══════════════════════════════════════════════════════════════════════════
@@ -555,9 +622,6 @@ async function setCampaignStatus(req, res, { from, to, check }) {
 const canRun = async (uid) => {
   const settings = await store.getAdminSettingsRaw();
   if (!dialer.isConfigured(settings)) return "AI Phone Calling is not configured by the admin yet.";
-  const cap = await store.getPlanMinutesCap(uid);
-  if (cap <= 0) return "Your plan has no AI Phone Calling minutes.";
-  if ((await store.getUsage(uid)) >= cap) return "Your monthly call minutes are used up.";
   return null;
 };
 
@@ -985,8 +1049,9 @@ router.post("/dnc/remove", ...U, async (req, res) => {
 router.get("/usage", ...U, async (req, res) => {
   try {
     const uid = req.decode.uid;
-    const [cap, used] = await Promise.all([store.getPlanMinutesCap(uid), store.getUsage(uid)]);
-    res.json({ success: true, data: { month: store.monthKey(), used, cap, remaining: Math.max(0, cap - used) } });
+    // minutes are only reported: there is no monthly limit
+    const used = await store.getUsage(uid);
+    res.json({ success: true, data: { month: store.monthKey(), used } });
   } catch (e) {
     fail(res, e);
   }

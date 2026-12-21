@@ -1,4 +1,4 @@
-﻿import { useState, useRef, useLayoutEffect, useEffect } from 'react';
+import { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import {
   Box, Button, Container, Typography, Card, Chip, Avatar, Stack,
   Divider, IconButton, Rating, useTheme,
@@ -48,7 +48,6 @@ const FEATURES = [
   { icon: WhatsAppIcon, c: GREEN, bg: '#e7f7ef', badge: 'Multi-channel', title: 'Connect WhatsApp Your Way', desc: 'Link via QR scan, Meta Embed Login, or manual API setup — QR Plugin and Meta Business API, all in one dashboard.', chips: ['QR connect', 'Meta embed', 'REST API'] },
   { icon: AccountTreeIcon, c: '#6366f1', bg: '#eef2ff', badge: 'No-code', title: 'Automation & Chatbots', desc: 'Build powerful chatbots and automation flows with a drag-and-drop builder. Route conversations and reply instantly.', chips: ['Flow builder', 'WA Chatbot', 'Webhooks'] },
   { icon: CampaignIcon, c: '#f59e0b', bg: '#fff4e5', badge: 'Broadcasting', title: 'Campaigns & Broadcasts', desc: 'Create Meta-approved templates, send bulk campaigns to your phonebook, and track every message live.', chips: ['Templates', 'Bulk send', 'Analytics'] },
-  { icon: PhoneInTalkIcon, c: '#ec4899', bg: '#fce7f3', badge: 'AI · Premium', title: 'AI WhatsApp Calling', desc: 'Deploy an AI voice agent that handles calls 24/7. Build call flows, review logs and qualify leads automatically.', chips: ['Call flows', 'Call logs', 'Auto qualify'] },
   { icon: WebhookIcon, c: '#10b981', bg: '#ecfdf5', badge: 'Developer', title: 'Webhooks & REST API', desc: 'Integrate any external tool with webhooks and the Meta REST API. Automate routing and sync data in real time.', chips: ['Webhooks', 'REST API', 'Templates'] },
   { icon: GroupsIcon, c: '#0ea5e9', bg: '#f0f9ff', badge: 'Team', title: 'Inbox, Agents & Tasks', desc: 'Run your whole support team from one unified inbox. Assign chats, track tasks and embed a chat widget on your site.', chips: ['Unified inbox', 'Agents', 'Chat widget'] },
 ];
@@ -70,9 +69,7 @@ const PLAN_FEATURES = [
   { key: 'rest_api_qr', label: 'QR REST API' },
   { key: 'allow_wa_forms', label: 'WhatsApp Forms' },
   { key: 'instagram_inbox', label: 'Instagram Inbox' },
-  { key: 'allow_wa_call', label: 'AI WhatsApp Calling' },
   { key: 'allow_ai_voice', label: 'AI Phone Calling' },
-  { key: 'ai_voice_minutes', label: 'AI Phone minutes / month', count: true },
   { key: 'allow_webhook', label: 'Webhook Automation' },
   { key: 'allow_chat_widget', label: 'Chat Widget' },
   { key: 'allow_agents', label: 'Team Agents' },

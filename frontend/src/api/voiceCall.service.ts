@@ -134,6 +134,12 @@ export const voiceCallAPI = {
   testAdminSettings: (provider?: 'twilio' | 'plivo' | 'plivo_voice' | 'openrouter' | 'elevenlabs' | 'eleven_agent') =>
     client.post(`${B}/admin/settings/test`, provider ? { provider } : {}),
   getAdminOverview: () => client.get(`${B}/admin/overview`),
+  getUserNumbers: (q?: string) => client.get(`${B}/admin/user_numbers`, { params: q ? { q } : {} }),
+  setUserNumber: (uid: string, phone: string) => client.post(`${B}/admin/user_numbers`, { uid, phone }),
+
+  // my calling number (user)
+  getMyNumber: () => client.get(`${B}/my_number`),
+  saveMyNumber: (phone: string) => client.post(`${B}/my_number`, { phone }),
 
   // agents
   getAgents: () => client.get(`${B}/agents`),

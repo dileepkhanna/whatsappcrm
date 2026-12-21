@@ -121,6 +121,79 @@ const ProviderCard = ({
   </Paper>
 );
 
+type UserRow = { uid: string; name: string; email: string; phone: string };
+
+/** One user's row: the number they added in their own panel. The admin can correct or clear it. */
+const UserNumberRow = ({ u, onSave, busy }: { u: UserRow; onSave: (uid: string, phone: string) => void; busy: boolean }) => {
+  const [val, setVal] = useState(u.phone);
+  useEffect(() => { setVal(u.phone); }, [u.phone]);
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+      <Box sx={{ flex: '1 1 220px', minWidth: 0 }}>
+        <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{u.name || '—'}</Typography>
+        <Typography variant="caption" color="text.secondary" noWrap>{u.email}</Typography>
+      </Box>
+      <TextField size="small" label="Calling number" placeholder="Shared numbers" value={val} sx={{ minWidth: 230 }}
+        onChange={(e) => setVal(e.target.value)} />
+      <Button size="small" variant="outlined" disabled={busy || val.trim() === u.phone}
+        onClick={() => onSave(u.uid, val.trim())} sx={{ textTransform: 'none' }}>
+        Save
+      </Button>
+    </Box>
+  );
+};
+
+/** Calling number of every user, as added by the users in their own panel. Only the admin sees all of them. */
+const UserNumbers = () => {
+  const qc = useQueryClient();
+  const [q, setQ] = useState('');
+  const [term, setTerm] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['vc-user-numbers', term],
+    queryFn: () => voiceCallAPI.getUserNumbers(term),
+  });
+  const d = data?.data?.data as { provider: string; pool: string[]; users: UserRow[] } | undefined;
+
+  const assign = useMutation({
+    mutationFn: (v: { uid: string; phone: string }) => voiceCallAPI.setUserNumber(v.uid, v.phone),
+    onSuccess: (r) => {
+      if (r.data?.success) { toast.success(r.data.msg); qc.invalidateQueries({ queryKey: ['vc-user-numbers'] }); }
+      else toast.error(r.data?.msg || 'Failed');
+    },
+    onError: () => toast.error('Failed'),
+  });
+
+  return (
+    <Paper elevation={0} sx={{ borderRadius: 3, border: '1px solid', borderColor: 'divider', mb: 3, overflow: 'hidden' }}>
+      <Box sx={{ px: 2.5, py: 1.5, bgcolor: 'action.hover', borderBottom: '1px solid', borderColor: 'divider' }}>
+        <Typography sx={{ fontWeight: 700, fontSize: 13 }}>USER CALLING NUMBERS</Typography>
+      </Box>
+      <Box sx={{ p: 3, display: 'grid', gap: 2 }}>
+        <Typography variant="body2" color="text.secondary">
+          Users add their own calling number in their panel (Voice Agents page). Only you can see all of them here.
+          A user without a number uses the {d?.provider === 'plivo' ? 'Plivo' : 'Twilio'} numbers above in turn.
+          The number must exist in your phone provider account, or the provider will reject the call.
+        </Typography>
+        <TextField size="small" label="Search users (name or email)" value={q} onChange={(e) => setQ(e.target.value)} sx={{ maxWidth: 360 }} />
+        {isLoading ? <CircularProgress size={22} /> : !d?.users?.length ? (
+          <Typography variant="body2" color="text.secondary">No users found.</Typography>
+        ) : (
+          <Box sx={{ display: 'grid', gap: 1.5 }}>
+            {d.users.map((u) => (
+              <UserNumberRow key={u.uid} u={u} busy={assign.isPending}
+                onSave={(uid, phone) => assign.mutate({ uid, phone })} />
+            ))}
+          </Box>
+        )}
+      </Box>
+    </Paper>
+  );
+};
 const AdminVoiceCalling = () => {
   const qc = useQueryClient();
   const [form, setForm] = useState<Form>(empty);
@@ -312,6 +385,8 @@ const AdminVoiceCalling = () => {
           <TextField size="small" label="Speech-to-text model" value={form.eleven_stt_model} onChange={txt('eleven_stt_model')} />
         </Box>
       </ProviderCard>
+
+      <UserNumbers />
 
       <Paper elevation={0} sx={{ borderRadius: 3, border: '1px solid', borderColor: 'divider', mb: 3, overflow: 'hidden' }}>
         <Box sx={{ px: 2.5, py: 1.5, bgcolor: 'action.hover', borderBottom: '1px solid', borderColor: 'divider' }}>

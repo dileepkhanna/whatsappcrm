@@ -30,9 +30,9 @@ function pickFromNumber(settings) {
   return nums[rr++ % nums.length];
 }
 
-async function placeCall({ settings, to, callId }) {
+async function placeCall({ settings, to, callId, fromNumber }) {
   const client = getClient(settings);
-  const from = pickFromNumber(settings);
+  const from = fromNumber || pickFromNumber(settings);
   const base = publicBase();
   const call = await client.calls.create({
     to,

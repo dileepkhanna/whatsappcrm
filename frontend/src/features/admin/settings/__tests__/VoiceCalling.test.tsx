@@ -6,6 +6,8 @@ import { renderPage, ok } from '../../../../test/utils';
 const api = vi.hoisted(() => ({
   getAdminSettings: vi.fn(),
   getAdminOverview: vi.fn(),
+  getUserNumbers: vi.fn(),
+  setUserNumber: vi.fn(),
   saveAdminSettings: vi.fn(),
   testAdminSettings: vi.fn(),
 }));
@@ -25,6 +27,7 @@ const settings = {
 beforeEach(() => {
   vi.resetAllMocks();
   api.getAdminSettings.mockResolvedValue(ok(settings));
+  api.getUserNumbers.mockResolvedValue(ok({ provider: 'twilio', pool: ['+15550000001'], users: [{ uid: 'u1', name: 'Asha', email: 'asha@x.com', phone: '' }] }));
   api.getAdminOverview.mockResolvedValue(ok({ live_calls: 1, calls_today: 5, total_calls: 50, minutes_this_month: 120 }));
 });
 

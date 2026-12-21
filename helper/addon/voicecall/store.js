@@ -37,6 +37,15 @@ const DDL = [
     PRIMARY KEY (id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+  `CREATE TABLE IF NOT EXISTS vc_user_numbers (
+    id int(11) NOT NULL AUTO_INCREMENT,
+    uid varchar(255) NOT NULL,
+    phone varchar(32) NOT NULL,
+    updatedAt datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_user_number (uid)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
   `CREATE TABLE IF NOT EXISTS vc_agents (
     id int(11) NOT NULL AUTO_INCREMENT,
     uid varchar(255) NOT NULL,
@@ -333,6 +342,38 @@ async function saveAdminSettings(body = {}) {
   return getAdminSettingsMasked();
 }
 
+// ─── per-user outbound numbers ──────────────────────────────────────────────
+/** The number an admin assigned to this user, or null (shared pool is used). */
+async function getUserNumber(uid) {
+  if (!uid) return null;
+  try {
+    await ensureTables();
+    const [row] = await query(`SELECT phone FROM vc_user_numbers WHERE uid = ?`, [uid]);
+    return row?.phone || null;
+  } catch {
+    return null;
+  }
+}
+
+async function listUserNumbers() {
+  await ensureTables();
+  return query(`SELECT uid, phone FROM vc_user_numbers`, []);
+}
+
+/** Assign (or clear, with an empty phone) the outbound number of one user. */
+async function setUserNumber(uid, phone) {
+  await ensureTables();
+  const p = String(phone || "").trim();
+  if (!p) {
+    await query(`DELETE FROM vc_user_numbers WHERE uid = ?`, [uid]);
+    return null;
+  }
+  await query(
+    `INSERT INTO vc_user_numbers (uid, phone) VALUES (?, ?) ON DUPLICATE KEY UPDATE phone = VALUES(phone)`,
+    [uid, p],
+  );
+  return p;
+}
 // ─── helpers ────────────────────────────────────────────────────────────────
 function newId(prefix) {
   return `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(5).toString("hex")}`;
@@ -362,16 +403,10 @@ async function addUsage(uid, minutes, month = monthKey()) {
   );
 }
 
-async function getPlanMinutesCap(uid) {
-  const [u] = await query(`SELECT plan FROM user WHERE uid = ?`, [uid]);
-  if (!u || !u.plan) return 0;
-  // effective plan = live base plan + active add-ons (limits stack)
-  const { resolveEffectivePlan } = require("../../../middlewares/plan.js");
-  const p = await resolveEffectivePlan(u.plan);
-  if (!p || !(Number(p.allow_ai_voice) > 0)) return 0;
-  return Math.max(0, Number(p.ai_voice_minutes) || 0);
-}
 module.exports = {
+  getUserNumber,
+  listUserNumbers,
+  setUserNumber,
   GLOBAL_DNC_UID,
   ensureTables,
   getAdminSettingsRaw,
@@ -383,5 +418,4 @@ module.exports = {
   monthKey,
   getUsage,
   addUsage,
-  getPlanMinutesCap,
 };

@@ -43,7 +43,6 @@ const mockStore = {
   ensureTables: jest.fn(async () => {}),
   getAdminSettingsRaw: jest.fn(async () => mockSettings),
   getAdminSettingsMasked: jest.fn(),
-  getPlanMinutesCap: jest.fn(async () => 100),
   getUsage: jest.fn(async () => 0),
   addUsage: jest.fn(async () => {}),
 };
@@ -52,7 +51,6 @@ jest.mock("../../helper/addon/voicecall/store.js", () => ({
   ensureTables: (...a) => mockStore.ensureTables(...a),
   getAdminSettingsRaw: (...a) => mockStore.getAdminSettingsRaw(...a),
   getAdminSettingsMasked: (...a) => mockStore.getAdminSettingsMasked(...a),
-  getPlanMinutesCap: (...a) => mockStore.getPlanMinutesCap(...a),
   getUsage: (...a) => mockStore.getUsage(...a),
   addUsage: (...a) => mockStore.addUsage(...a),
 }));
@@ -105,7 +103,6 @@ beforeEach(() => {
   mockPlaceCall.mockClear();
   mockStore.addUsage.mockClear();
   mockStore.getUsage.mockResolvedValue(0);
-  mockStore.getPlanMinutesCap.mockResolvedValue(100);
   jest.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
@@ -450,18 +447,10 @@ describe("campaign start gates", () => {
     expect(calls.some((c) => /UPDATE vc_campaigns SET status/.test(c.sql) && c.params[0] === "running")).toBe(true);
   });
 
-  test("refuses when monthly minutes are used up", async () => {
+  test("has no monthly minutes limit: starts however many minutes were used", async () => {
     db();
-    mockStore.getUsage.mockResolvedValue(100);
-    const res = await start();
-    expect(res.body).toMatchObject({ success: false });
-    expect(res.body.msg).toMatch(/minutes are used up/);
-  });
-
-  test("refuses when the plan has no minutes", async () => {
-    db();
-    mockStore.getPlanMinutesCap.mockResolvedValue(0);
-    expect((await start()).body.msg).toMatch(/no AI Phone Calling minutes/);
+    mockStore.getUsage.mockResolvedValue(100000);
+    expect((await start()).body.success).toBe(true);
   });
 
   test("refuses when the admin has not configured providers", async () => {
@@ -591,21 +580,12 @@ describe("dialer tick", () => {
     expect(dialed()).toHaveLength(1);
   });
 
-  test("pauses the campaign and dials nothing when monthly minutes are used up", async () => {
-    mockStore.getUsage.mockResolvedValue(100);
+  test("keeps dialling however many minutes were used (no monthly limit)", async () => {
+    mockStore.getUsage.mockResolvedValue(100000);
     const calls = dialerDb({ leads: [lead(1)] });
     await dialer.tick();
-    expect(mockPlaceCall).not.toHaveBeenCalled();
-    const pause = calls.find((c) => /status = 'paused'/.test(c.sql));
-    expect(pause.params[0]).toMatch(/minutes used up/);
-  });
-
-  test("pauses the campaign when the plan has no AI voice minutes", async () => {
-    mockStore.getPlanMinutesCap.mockResolvedValue(0);
-    const calls = dialerDb({ leads: [lead(1)] });
-    await dialer.tick();
-    expect(mockPlaceCall).not.toHaveBeenCalled();
-    expect(calls.some((c) => /status = 'paused'/.test(c.sql))).toBe(true);
+    expect(dialed()).toHaveLength(1);
+    expect(calls.some((c) => /status = 'paused'/.test(c.sql))).toBe(false);
   });
 
   test("does nothing when providers are not configured", async () => {

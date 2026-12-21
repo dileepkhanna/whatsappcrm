@@ -79,7 +79,7 @@ const CreateCallFlow = lazy(() => import('./features/ai-calling/CreateCallFlow')
 const WACallLogs = lazy(() => import('./features/ai-calling/WACallLogs'));
 const SetupWACalls = lazy(() => import('./features/ai-calling/SetupWACalls'));
 const LeadAutoCall = lazy(() => import('./features/ai-calling/LeadAutoCall'));
-// AI Phone Calling (Twilio) - separate from AI WhatsApp Calling above
+// AI Phone Calling - separate from AI WhatsApp Calling above
 const VoiceDashboard = lazy(() => import('./features/voice-calling/VoiceDashboard'));
 const VoiceAgents = lazy(() => import('./features/voice-calling/VoiceAgents'));
 const VoiceCampaigns = lazy(() => import('./features/voice-calling/VoiceCampaigns'));

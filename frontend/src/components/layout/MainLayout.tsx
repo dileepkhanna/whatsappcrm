@@ -69,6 +69,8 @@ import { useThemeMode } from '../common/ThemeProvider';
 import { useSiteSettings } from '../../hooks/useSiteSettings';
 import Profile from '../../features/profile/Profile';
 import { useFcmTokenSync } from '../../hooks/useFcmTokenSync';
+import { usePlan } from '../../hooks/usePlan';
+import { findPlanGate } from '../../config/planFeatures';
 import { useSocket } from '../../hooks/useSocket';
 import { useNewMessageNotification } from '../../hooks/useNewMessageNotification';
 
@@ -144,15 +146,7 @@ const menuItems: NavSection[] = [
       { title: 'Phonebook', path: '/user/phonebook', icon: <ContactsIcon /> },
     ]
   },
-  {
-    category: 'AI WHATSAPP CALLING',
-    items: [
-      { title: 'Create Call Flow', path: '/user/create-call-flow', icon: <FlowIcon /> },
-      { title: 'Lead Auto-Call', path: '/user/lead-auto-call', icon: <CampaignIcon /> },
-      { title: 'WA Call Logs', path: '/user/wa-call-logs', icon: <CallIcon /> },
-      { title: 'Setup WA Calls', path: '/user/setup-wa-calls', icon: <PhoneIcon /> },
-    ]
-  },
+  // AI WHATSAPP CALLING section is hidden for now (Create Call Flow, Lead Auto-Call, WA Call Logs, Setup WA Calls)
   {
     category: 'AI PHONE CALLING',
     items: [
@@ -324,6 +318,24 @@ const MainLayout = ({ children }: MainLayoutProps) => {
     }
     return best;
   }, [location.pathname]);
+
+  // The user sidebar shows only what the user's plan (set in Manage Plans) includes.
+  // Items that are not tied to a plan feature (Dashboard, Inbox, ...) are always shown.
+  const { hasFeature, isLoading: planLoading } = usePlan();
+  const visibleMenu = useMemo(() => {
+    if (user?.role === 'admin') return menuItems;
+    return menuItems
+      .map((section) => ({
+        ...section,
+        items: section.items.filter((item) => {
+          const gate = findPlanGate(item.path);
+          if (!gate) return true;
+          // while the plan is still loading, do not flash features the user may not have
+          return !planLoading && hasFeature(gate.flag);
+        }),
+      }))
+      .filter((section) => section.items.length > 0);
+  }, [user?.role, planLoading, hasFeature]);
 
   const displayName = user?.name || 'User';
   const displayEmail = user?.email || '';
@@ -608,7 +620,7 @@ const MainLayout = ({ children }: MainLayoutProps) => {
           ))
         ) : (
           // User Menu with Categories
-          menuItems.map((section, sectionIdx) => (
+          visibleMenu.map((section, sectionIdx) => (
             <Box key={sectionIdx}>
               {section.category && desktopOpen && (
                 <Typography

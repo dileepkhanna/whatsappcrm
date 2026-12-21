@@ -64,9 +64,7 @@ const VoiceDashboard = () => {
   const counts = dash.data?.data?.data;
   const today = d?.today;
   const answerRate = today && today.calls > 0 ? Math.round((today.answered / today.calls) * 100) : 0;
-  const cap: number = usage?.cap || 0;
   const used: number = usage?.used || 0;
-  const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
 
   const perDay = (d?.per_day || []).map((r: any) => ({
     ...r,
@@ -119,11 +117,11 @@ const VoiceDashboard = () => {
         <Kpi loading={loading} icon={<TimerIcon />} label="Avg call duration" value={fmtDuration(today?.avg_duration)} hint="Answered calls today" />
         <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, display: 'flex', gap: 2, alignItems: 'center' }}>
           {loading ? <Skeleton variant="circular" width={84} height={84} /> : (
-            <ProgressRing size={84} value={pct} label={cap > 0 ? `${pct}%` : used} sub={cap > 0 ? 'used' : 'min'} />
+            <ProgressRing size={84} value={0} label={used} sub="min" />
           )}
           <Box>
             <Typography variant="caption" color="text.secondary">Minutes this month</Typography>
-            <Typography sx={{ fontWeight: 800 }}>{used}{cap > 0 ? ` / ${cap}` : ''} min</Typography>
+            <Typography sx={{ fontWeight: 800 }}>{used} min</Typography>
             <Button size="small" sx={{ px: 0 }} onClick={() => navigate('/user/voice-usage')}>View usage</Button>
           </Box>
         </Paper>

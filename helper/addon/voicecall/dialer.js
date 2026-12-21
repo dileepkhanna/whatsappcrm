@@ -122,6 +122,7 @@ async function dial({ settings, campaign, lead }) {
       settings,
       to: lead.phone_e164,
       callId,
+      uid: campaign.uid,
     });
     await query(
       `UPDATE vc_calls SET twilio_sid = ?, from_number = ?, provider = ?, status = 'initiated' WHERE call_id = ?`,
@@ -158,12 +159,6 @@ async function markAttemptFailed(campaign, leadId, outcome) {
 }
 
 async function processCampaign(campaign, settings, state) {
-  // plan minutes cap
-  const cap = await store.getPlanMinutesCap(campaign.uid);
-  if (cap <= 0) return pauseCampaign(campaign.campaign_id, "Your plan does not include AI Phone Calling minutes.");
-  const used = await store.getUsage(campaign.uid);
-  if (used >= cap) return pauseCampaign(campaign.campaign_id, "Monthly call minutes used up.");
-
   const campaignActive = await activeCalls(campaign.campaign_id);
   let slots = Math.min(
     Math.max(1, campaign.max_concurrent) - campaignActive,

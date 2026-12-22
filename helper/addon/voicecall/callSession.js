@@ -17,7 +17,11 @@ const { emitCall } = require("./notify.js");
 const SILENCE_MS = 8000;
 const LANG_MENU_WAIT_MS = 8000;
 const MAX_HISTORY = 24;
-const END_OF_SPEECH_MS = 1300;
+// How long the caller must be silent before we treat their answer as finished.
+// Speech recognition starts earlier (after TENTATIVE_MS) and is reused if the caller
+// really is done, so the wait is mostly hidden. If they keep talking it is discarded.
+const END_OF_SPEECH_MS = 1000;
+const TENTATIVE_MS = 450;
 // phone lines echo the AI voice back for a moment after it stops talking
 const ECHO_TAIL_MS = 600;
 // if the AI needs longer than this to think, say a short filler so the line is not silent
@@ -76,7 +80,9 @@ class CallSession {
 
     this.vad = new audio.Vad({
       onSpeechStart: () => this._onSpeechStart(),
-      onUtterance: (pcm) => this._enqueueUtterance(pcm),
+      onUtterance: (pcm, meta) => this._enqueueUtterance(pcm, meta),
+      onTentative: (pcm, meta) => this._speculate(pcm, meta),
+      tentativeSilenceMs: TENTATIVE_MS,
       // callers pause while thinking; 0.7 s cut answers into pieces and the AI
       // replied to each piece, so wait longer before treating speech as finished
       endSilenceMs: END_OF_SPEECH_MS,
@@ -197,9 +203,17 @@ class CallSession {
     }
   }
 
-  _enqueueUtterance(pcm) {
+  /** Start speech recognition early; it is only used if the caller does not speak again. */
+  _speculate(pcm, meta) {
+    if (this.state !== "running" || this.playing || this.busy) return;
+    const promise = stt.transcribe(pcm, this.lang, this.settings);
+    promise.catch(() => {}); // an unused failure must not become an unhandled rejection
+    this._spec = { voicedFrames: meta?.voicedFrames, promise, lang: this.lang };
+  }
+
+  _enqueueUtterance(pcm, meta) {
     if (this.state !== "running" && this.state !== "lang_menu") return;
-    this.queue.push(pcm);
+    this.queue.push({ pcm, meta });
     this._drain();
   }
 
@@ -209,9 +223,17 @@ class CallSession {
     try {
       while (this.queue.length && (this.state === "running" || this.state === "lang_menu")) {
         // everything the caller said while we were busy is ONE answer
-        const pcm = Buffer.concat(this.queue.splice(0));
+        const items = this.queue.splice(0);
+        const pcm = Buffer.concat(items.map((i) => i.pcm));
+        // reuse the early recognition only when it covers exactly this audio
+        const spec = this._spec;
+        this._spec = null;
+        const reuse =
+          items.length === 1 && spec && spec.lang === this.lang && spec.voicedFrames === items[0].meta?.voicedFrames
+            ? spec
+            : null;
         if (this.state === "lang_menu") await this._handleMenuUtterance(pcm);
-        else await this._turn(pcm);
+        else await this._turn(pcm, reuse);
       }
     } catch (e) {
       await this._fail(e);
@@ -220,10 +242,11 @@ class CallSession {
     }
   }
 
-  async _turn(pcm) {
+  async _turn(pcm, spec = null) {
     let userText = "";
+    const sttStart = Date.now();
     try {
-      userText = await stt.transcribe(pcm, this.lang, this.settings);
+      userText = await (spec ? spec.promise : stt.transcribe(pcm, this.lang, this.settings));
     } catch (e) {
       console.log("[voicecall] STT error:", e.message);
       this.sttFailures = (this.sttFailures || 0) + 1;
@@ -236,7 +259,10 @@ class CallSession {
       return;
     }
     this.sttFailures = 0;
-    console.log(`[voicecall] ${this.call.call_id} caller (${this.lang}):`, userText || "(nothing recognised)");
+    console.log(
+      `[voicecall] ${this.call.call_id} caller (${this.lang}) [stt ${Date.now() - sttStart}ms${spec ? ", early" : ""}]:`,
+      userText || "(nothing recognised)",
+    );
     // ignore noise transcripts such as "...", "(noise)" or a single letter
     if (!isRealSpeech(userText)) {
       this._armSilenceTimer();
@@ -257,7 +283,9 @@ class CallSession {
       }
     }, FILLER_AFTER_MS);
     try {
+      const llmStart = Date.now();
       reply = await this._askLlm();
+      this._llmMs = Date.now() - llmStart;
     } catch (e) {
       console.log("[voicecall] LLM error:", e.message);
       this.error = e.message;
@@ -279,7 +307,7 @@ class CallSession {
     if (parsed.dnc) this.dnc = true;
     if (parsed.asked && !this.asked.includes(parsed.asked)) this.asked.push(parsed.asked);
     console.log(
-      `[voicecall] ${this.call.call_id} AI (${this.lang}):`,
+      `[voicecall] ${this.call.call_id} AI (${this.lang}) [llm ${this._llmMs}ms]:`,
       parsed.text,
       parsed.asked ? `[asked ${parsed.asked}]` : "",
     );

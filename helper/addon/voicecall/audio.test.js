@@ -3,6 +3,7 @@ const {
   pcm16ToUlaw,
   rmsUlaw,
   wavFromPcm16,
+  normalizePcm16,
   Vad,
 } = require("./audio.js");
 const prompts = require("./prompts.js");
@@ -125,6 +126,61 @@ describe("Vad", () => {
   });
 });
 
+describe("Vad early recognition and clip trimming", () => {
+  const voice = (ms) => pcm16ToUlaw(tonePcm(ms, 5000));
+  const quiet = (ms) => Buffer.alloc((8000 * ms) / 1000, 0xff);
+
+  test("fires onTentative after a short pause, then onUtterance with the same meta", () => {
+    const ev = [];
+    const vad = new Vad({
+      endSilenceMs: 1000,
+      tentativeSilenceMs: 450,
+      onTentative: (p, m) => ev.push(["tentative", m.voicedFrames, p.length]),
+      onUtterance: (p, m) => ev.push(["final", m.voicedFrames, p.length]),
+    });
+    vad.push(voice(800));
+    vad.push(quiet(1200));
+    expect(ev.map((e) => e[0])).toEqual(["tentative", "final"]);
+    expect(ev[0][1]).toBe(ev[1][1]); // same audio: the early result can be reused
+    expect(ev[0][2]).toBe(ev[1][2]);
+  });
+
+  test("keeps only a short silence tail after the last word", () => {
+    let len = 0;
+    const vad = new Vad({ endSilenceMs: 1000, keepTailMs: 300, onUtterance: (p) => (len = p.length) });
+    vad.push(voice(800));
+    vad.push(quiet(1200));
+    // 800 ms speech + 240 ms pre-roll is at most ~1100 ms + 300 ms tail, not the 1000 ms of silence
+    expect(len / 16).toBeLessThan(1500);
+  });
+
+  test("speech that resumes after the pause gives a different meta (early result is discarded)", () => {
+    const ev = [];
+    const vad = new Vad({
+      endSilenceMs: 1000,
+      tentativeSilenceMs: 450,
+      onTentative: (p, m) => ev.push(["tentative", m.voicedFrames]),
+      onUtterance: (p, m) => ev.push(["final", m.voicedFrames]),
+    });
+    vad.push(voice(600));
+    vad.push(quiet(500)); // pause: tentative fires
+    vad.push(voice(600)); // caller continues
+    vad.push(quiet(1200));
+    const tentative = ev.filter((e) => e[0] === "tentative");
+    const final = ev.find((e) => e[0] === "final");
+    expect(tentative.length).toBe(2);
+    expect(final[1]).toBe(tentative[1][1]);
+    expect(final[1]).toBeGreaterThan(tentative[0][1]);
+  });
+
+  test("normalizePcm16 raises quiet audio, leaves loud audio alone and caps the gain", () => {
+    const peak = (b) => Math.max(...Array.from({ length: b.length / 2 }, (_, i) => Math.abs(b.readInt16LE(i * 2))));
+    expect(peak(normalizePcm16(tonePcm(100, 2000)))).toBeGreaterThan(10000);
+    expect(peak(normalizePcm16(tonePcm(100, 2000)))).toBeLessThanOrEqual(12000); // gain cap 6x
+    expect(normalizePcm16(tonePcm(100, 30000))).toEqual(tonePcm(100, 30000));
+    expect(normalizePcm16(Buffer.alloc(200))).toEqual(Buffer.alloc(200));
+  });
+});
 describe("prompts", () => {
   test("lead fields are sanitised and placed in a data block, not instructions", () => {
     const sys = prompts.buildSystemPrompt({

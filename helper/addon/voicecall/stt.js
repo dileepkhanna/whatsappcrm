@@ -2,7 +2,7 @@
  * ElevenLabs speech-to-text (utterance based).
  */
 const axios = require("axios");
-const { wavFromPcm16 } = require("./audio.js");
+const { wavFromPcm16, normalizePcm16 } = require("./audio.js");
 
 const LANG_CODES = { en: "eng", te: "tel" };
 
@@ -22,7 +22,7 @@ async function transcribe(pcm16, lang, settings) {
   form.append("tag_audio_events", "false");
   form.append(
     "file",
-    new Blob([wavFromPcm16(pcm16, 8000)], { type: "audio/wav" }),
+    new Blob([wavFromPcm16(normalizePcm16(pcm16), 8000)], { type: "audio/wav" }),
     "utterance.wav",
   );
 

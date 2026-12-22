@@ -62,6 +62,29 @@ function rmsUlaw(ulaw) {
   return Math.sqrt(sum / ulaw.length);
 }
 
+/**
+ * Raise quiet phone audio so the speech model gets a healthy level. Loud audio is
+ * left alone (the gain is never below 1), and the gain is capped so line noise
+ * is not blown up.
+ */
+function normalizePcm16(pcm, target = 0.8, maxGain = 6) {
+  const n = Math.floor(pcm.length / 2);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const v = Math.abs(pcm.readInt16LE(i * 2));
+    if (v > peak) peak = v;
+  }
+  if (!peak) return pcm;
+  const gain = Math.min(maxGain, (target * 32767) / peak);
+  if (gain <= 1.05) return pcm;
+  const out = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const v = Math.round(pcm.readInt16LE(i * 2) * gain);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, v)), i * 2);
+  }
+  return out;
+}
+
 /** Wrap raw int16 PCM in a WAV container. */
 function wavFromPcm16(pcm, sampleRate = 8000) {
   const header = Buffer.alloc(44);
@@ -87,12 +110,19 @@ function wavFromPcm16(pcm, sampleRate = 8000) {
  *
  * Callbacks:
  *   onSpeechStart()           - first voiced frames of an utterance (for barge-in)
- *   onUtterance(pcm16Buffer)  - utterance finished
+ *   onTentative(pcm, meta)    - a short pause (tentativeSilenceMs): the caller MAY be done.
+ *                               Lets the caller start speech recognition early; if the
+ *                               caller keeps talking, the result is simply discarded.
+ *   onUtterance(pcm, meta)    - utterance finished (meta.voicedFrames identifies the audio)
  */
 class Vad {
   constructor({
     onSpeechStart = () => {},
     onUtterance = () => {},
+    onTentative = () => {},
+    tentativeSilenceMs = 0, // 0 = off
+    // silence kept after the last word. Long silence makes speech models invent text.
+    keepTailMs = 300,
     threshold = 700,
     startFrames = 4, // 80 ms of voice to trigger
     endSilenceMs = 700,
@@ -102,10 +132,15 @@ class Vad {
     bargeThreshold = 2200,
     bargeStartFrames = 15, // 300 ms
     maxUtteranceMs = 15000,
-    preRollFrames = 6,
+    preRollFrames = 12, // 240 ms, so the first syllable is not clipped
   } = {}) {
     this.onSpeechStart = onSpeechStart;
     this.onUtterance = onUtterance;
+    this.onTentative = onTentative;
+    this.tentativeFrames = tentativeSilenceMs > 0 ? Math.ceil(tentativeSilenceMs / 20) : 0;
+    this.keepTailFrames = Math.ceil(keepTailMs / 20);
+    this.voicedFrames = 0;
+    this.tentativeFired = false;
     this.threshold = threshold;
     this.startFrames = startFrames;
     this.endFrames = Math.ceil(endSilenceMs / 20);
@@ -142,6 +177,8 @@ class Vad {
   }
 
   _reset() {
+    this.voicedFrames = 0;
+    this.tentativeFired = false;
     this.speaking = false;
     this.voicedRun = 0;
     this.silenceRun = 0;
@@ -170,6 +207,8 @@ class Vad {
       if (this.voicedRun >= (strict ? this.bargeStartFrames : this.startFrames)) {
         this.speaking = true;
         this.silenceRun = 0;
+        this.voicedFrames = this.voicedRun;
+        this.tentativeFired = false;
         this.frames = [...this.preRoll];
         this.preRoll = [];
         this.onSpeechStart();
@@ -179,16 +218,37 @@ class Vad {
 
     this.frames.push(frame);
     this.silenceRun = voiced ? 0 : this.silenceRun + 1;
+    if (voiced) {
+      this.voicedFrames += 1;
+      this.tentativeFired = false;
+    }
+
+    // the audio handed to speech recognition: the speech plus a short tail
+    const clip = () => {
+      const drop = Math.max(0, this.silenceRun - this.keepTailFrames);
+      return ulawToPcm16(Buffer.concat(this.frames.slice(0, this.frames.length - drop)));
+    };
+
+    if (
+      this.tentativeFrames &&
+      !this.tentativeFired &&
+      this.silenceRun === this.tentativeFrames &&
+      this.silenceRun < this.endFrames &&
+      this.frames.length - this.silenceRun >= this.minFrames
+    ) {
+      this.tentativeFired = true;
+      this.onTentative(clip(), { voicedFrames: this.voicedFrames });
+    }
+
     if (
       this.silenceRun >= this.endFrames ||
       this.frames.length >= this.maxFrames
     ) {
       const voicedFrames = this.frames.length - this.silenceRun;
-      const frames = this.frames;
+      const pcm = clip();
+      const meta = { voicedFrames: this.voicedFrames };
       this._reset();
-      if (voicedFrames >= this.minFrames) {
-        this.onUtterance(ulawToPcm16(Buffer.concat(frames)));
-      }
+      if (voicedFrames >= this.minFrames) this.onUtterance(pcm, meta);
     }
   }
 }
@@ -198,5 +258,6 @@ module.exports = {
   pcm16ToUlaw,
   rmsUlaw,
   wavFromPcm16,
+  normalizePcm16,
   Vad,
 };
